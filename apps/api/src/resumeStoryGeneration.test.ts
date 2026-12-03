@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { StoryStore } from './storyStore.js';
 
 import {
   getRemainingChapterPlanItems,
@@ -10,7 +11,6 @@ import {
 import type { StoryPayload } from '../../../src/types/story.js';
 
 const apiSourcePath = fileURLToPath(new URL('./startDev.ts', import.meta.url));
-const storyStoreSourcePath = fileURLToPath(new URL('./storyStore.ts', import.meta.url));
 
 function makeStoryPayload(chapterNumbers: number[]): StoryPayload {
   return {
@@ -63,9 +63,15 @@ test('resume endpoint uses the orchestrator resume path without consuming quota'
   assert.doesNotMatch(resumeRoute[0], /consumeStoryQuota\(/);
 });
 
-test('story summaries expose resumable partial payloads to the web client', async () => {
-  const source = await readFile(storyStoreSourcePath, 'utf8');
-
-  assert.match(source, /canResume\??: boolean/);
-  assert.match(source, /canResume:\s*Boolean\(payload\)\s*&&\s*hasResumableStoryPayload\(payload\)/);
+test('only unfinished stories with a saved request or manuscript can resume', async () => {
+  const rows = [
+    { id: 'new', status: 'failed', request_chapters: '15' },
+    { id: 'finalizing', status: 'failed', story_payload: makeStoryPayload(Array.from({ length: 15 }, (_, i) => i + 1)) },
+    { id: 'empty', status: 'failed' },
+    { id: 'finished', status: 'completed', request_chapters: '15' },
+  ];
+  const query = { select: () => query, eq: () => query, order: async () => ({ data: rows }) };
+  const db = { from: () => query } as unknown as ConstructorParameters<typeof StoryStore>[0];
+  const summaries = await new StoryStore(db).listStories({ id: 'author', email: '', displayName: '', tier: 'pro' });
+  assert.deepEqual(summaries.map(s => s.canResume), [true, true, false, false]);
 });

@@ -98,6 +98,7 @@ export async function extractCharacterFacts(
   storyBible: StoryBible,
   outputLanguage: string,
   routerClient: RouterClient,
+  model = AUXILIARY_ANALYSIS_MODEL,
 ): Promise<CharacterFactSheet> {
   const systemPrompt = buildFactExtractionSystemPrompt();
   const userPrompt = buildFactExtractionUserPrompt({
@@ -109,7 +110,7 @@ export async function extractCharacterFacts(
 
   try {
     const result = await routerClient.generateJson<unknown>({
-      model: AUXILIARY_ANALYSIS_MODEL,
+      model,
       systemPrompt,
       userPrompt,
       temperature: TEMPERATURE_FACT_EXTRACTION,

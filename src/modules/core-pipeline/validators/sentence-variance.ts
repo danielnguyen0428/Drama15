@@ -170,6 +170,12 @@ export function analyzeSentenceVariance(text: string): SentenceVarianceMetrics {
 }
 
 export function buildVarianceRepairInstruction(metrics: SentenceVarianceMetrics): string {
+  if (metrics.cv >= 0.55 && metrics.maxShortRun >= MAX_SHORT_RUN_ALLOWED) {
+    return [
+      `Overall sentence length already varies (cv = ${metrics.cv.toFixed(2)}). One local passage contains ${metrics.maxShortRun} consecutive short sentences.`,
+      "Edit that passage only. Join repeated observations into a natural sentence, or remove a restatement. Preserve a short line that carries a decision or an interruption in dialogue.",
+    ].join("\n");
+  }
   const lines = [
     `This chapter has low sentence length variance (cv = ${metrics.cv.toFixed(2)}, target ≥ 0.65).`,
     `Current stats: ${metrics.sentenceCount} sentences, mean ${metrics.meanLengthWords.toFixed(1)} words, stdev ${metrics.stdevLengthWords.toFixed(1)} words.`,

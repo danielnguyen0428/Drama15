@@ -78,7 +78,8 @@ import {
   type SeedHistoryEntry,
 } from "./seed-blueprint";
 import { renderFictionMeReferenceForPrompt } from "./fictionme-reference";
-import { renderNicheSpineForPrompt, type NicheSpine } from "./niche-spine";
+import { chapterBoundaryInstructions } from "./chapter-boundary";
+import { activeStoryGenre, genreClimaxInstruction, renderNicheSpineForPrompt, type NicheSpine } from "./niche-spine";
 import { renderCharacterNamingPolicyForPrompt } from "./character-naming";
 import { loadDrama15SystemPrompt } from "./system-prompt-loader";
 
@@ -280,6 +281,14 @@ function block(label: string, value: unknown) {
   return `${label}:\n${JSON.stringify(value, null, 2)}`;
 }
 
+function outlineStyleBlock(style: StylePreset) {
+  // A sample scene's props can otherwise become clues in the concept and bible.
+  return block("Style preset", {
+    id: style.id, emotionalDirectness: style.emotionalDirectness, hookSharpness: style.hookSharpness,
+    melodramaLevel: style.melodramaLevel, narrativeDistance: style.narrativeDistance, chapterCadence: style.chapterCadence,
+  });
+}
+
 function styleBlueprintSystemInstruction(stylePresetId: string): string {
   if (!stylePresetId.endsWith("_blueprint")) return "";
 
@@ -292,8 +301,14 @@ function styleBlueprintSystemInstruction(stylePresetId: string): string {
   ].join("\n");
 }
 
-function styleBlueprintPromptBlock(stylePreset: StylePreset): string {
-  const { voiceExemplars, ...fields } = stylePreset as StylePreset & { voiceExemplars?: string[] };
+function styleBlueprintPromptBlock(stylePreset: StylePreset, previousEnding?: string): string {
+  const { voiceExemplars, imageryPalette, ...fields } = stylePreset as StylePreset & { voiceExemplars?: string[]; imageryPalette?: string[] };
+  if (previousEnding) {
+    return [
+      "Use the preceding manuscript as the voice sample. Keep the blueprint's diction, distance, dialogue and sentence music. Choose imagery from places and objects actually present in the scene.",
+      block("Style blueprint craft fields", fields),
+    ].join("\n\n");
+  }
   const parts: string[] = [];
   if (voiceExemplars && voiceExemplars.length > 0) {
     parts.push(
@@ -303,7 +318,7 @@ function styleBlueprintPromptBlock(stylePreset: StylePreset): string {
       parts.push(`Voice exemplar ${index + 1}:\n${exemplar}`);
     });
   }
-  parts.push(block("Style blueprint craft fields", fields));
+  parts.push(block("Style blueprint craft fields", { ...fields, imageryPalette }));
   return parts.join("\n\n");
 }
 
@@ -328,6 +343,25 @@ const CONFIGURED_NICHE_IDS = [
 
 function customDramaBranch(request: NormalizedOutlineRequest) {
   return request.customCreativeInputs?.dramaBranch?.trim() || "";
+}
+
+function outlineGenreReferences(request: NormalizedOutlineRequest, spine?: NicheSpine, seed?: SeedBlueprint) {
+  const branch = customDramaBranch(request);
+  // Free text may be routed through the default preset just to load settings.
+  // Its billionaire seed bank and venue must not become creative constraints.
+  if (branch && branch !== spine?.linePreset && (!spine || spine.linePreset === request.linePreset)) return [];
+  return [
+    ...(spine ? [renderNicheSpineForPrompt(spine, resolveKeyChapters(request.chapterCount).publicReveal)] : []),
+    ...(seed ? [renderSeedBlueprintForPrompt(seed)] : []),
+  ];
+}
+
+function manuscriptSystemPrompt(genre?: string) {
+  return [
+    "Write original commercial serial fiction in the requested language and genre. Keep the protagonist's agency, close point of view, cause and effect, and the reader promise consistent through the manuscript. Keep abuse and cruelty consequential; never romanticize them. Use the supplied style blueprint and chapter architecture for voice and pacing.",
+    "Plan the climax around this genre's decisive action. Use a public hearing only when the premise calls for one.",
+    genreClimaxInstruction(genre),
+  ].join("\n");
 }
 
 function customNicheLockInstruction(request: NormalizedOutlineRequest) {
@@ -375,8 +409,8 @@ function dialogueQuoteInstruction(outputLanguage: OutputLanguage) {
   return "Use smart dialogue quotation marks (U+201C and U+201D) for spoken dialogue inside chapter text. Do not use raw ASCII double quotes for speech inside JSON strings, em-dash dialogue, or unquoted speech.";
 }
 
-function chapterWordLimits(targetWords: number, chapterNumber?: number) {
-  const architecture = chapterNumber ? getDrama15ChapterArchitecture(chapterNumber) : null;
+function chapterWordLimits(targetWords: number, chapterNumber?: number, totalChapters?: number) {
+  const architecture = chapterNumber ? getDrama15ChapterArchitecture(chapterNumber, totalChapters) : null;
   if (architecture) {
     return {
       target: architecture.wordCountTarget,
@@ -403,9 +437,9 @@ function chapterWordLimits(targetWords: number, chapterNumber?: number) {
   };
 }
 
-function chapterOperationalWordLimits(targetWords: number, chapterNumber?: number) {
-  const architecture = chapterNumber ? getDrama15ChapterArchitecture(chapterNumber) : null;
-  const operationalRange = chapterNumber ? getDrama15ChapterOperationalWordCountRange(chapterNumber) : undefined;
+function chapterOperationalWordLimits(targetWords: number, chapterNumber?: number, totalChapters?: number) {
+  const architecture = chapterNumber ? getDrama15ChapterArchitecture(chapterNumber, totalChapters) : null;
+  const operationalRange = chapterNumber ? getDrama15ChapterOperationalWordCountRange(chapterNumber, totalChapters) : undefined;
   if (architecture && operationalRange) {
     return {
       target: architecture.wordCountTarget,
@@ -415,16 +449,16 @@ function chapterOperationalWordLimits(targetWords: number, chapterNumber?: numbe
     };
   }
 
-  return chapterWordLimits(targetWords, chapterNumber);
+  return chapterWordLimits(targetWords, chapterNumber, totalChapters);
 }
 
-function wordCountRange(targetWords: number, chapterNumber?: number) {
-  const { min, max } = chapterWordLimits(targetWords, chapterNumber);
+function wordCountRange(targetWords: number, chapterNumber?: number, totalChapters?: number) {
+  const { min, max } = chapterWordLimits(targetWords, chapterNumber, totalChapters);
   return formatWordCountRange(min, max);
 }
 
-function operatingWordCountRange(targetWords: number, chapterNumber?: number) {
-  const { target, min, max, fromArchitecture } = chapterOperationalWordLimits(targetWords, chapterNumber);
+function operatingWordCountRange(targetWords: number, chapterNumber?: number, totalChapters?: number) {
+  const { target, min, max, fromArchitecture } = chapterOperationalWordLimits(targetWords, chapterNumber, totalChapters);
   if (fromArchitecture) {
     return formatWordCountRange(min, max);
   }
@@ -438,8 +472,8 @@ function operatingWordCountRange(targetWords: number, chapterNumber?: number) {
   return `${preferredMin}-${preferredMax} words`;
 }
 
-function buildChapterDraftStructureInstructions(targetWords: number, chapterNumber?: number) {
-  const { target, min, max, fromArchitecture } = chapterOperationalWordLimits(targetWords, chapterNumber);
+function buildChapterDraftStructureInstructions(targetWords: number, chapterNumber?: number, totalChapters?: number) {
+  const { target, min, max, fromArchitecture } = chapterOperationalWordLimits(targetWords, chapterNumber, totalChapters);
   if (target >= LONG_CHAPTER_TARGET_WORDS_THRESHOLD) {
     const lengthInstruction = fromArchitecture
       ? `Follow the chapter architecture target; build enough scene turns to land near ${target} words while staying inside ${formatWordCountRange(min, max)}.`
@@ -491,8 +525,8 @@ function chapterScalingInput(draftControls: DraftControls, userIntensity?: numbe
   return buildUserDraftScaling(draftControls, userIntensity);
 }
 
-function chapterArchitectureBlock(chapterNumber: number, scaling?: UserDraftScalingInput) {
-  const targets = scaling ? resolveEffectiveChapterDraftTargets(chapterNumber, scaling) : undefined;
+function chapterArchitectureBlock(chapterNumber: number, scaling?: UserDraftScalingInput, totalChapters?: number) {
+  const targets = scaling ? resolveEffectiveChapterDraftTargets(chapterNumber, scaling, totalChapters) : undefined;
   const architecture = renderChapterArchitectureForPrompt(
     chapterNumber,
     targets
@@ -500,9 +534,10 @@ function chapterArchitectureBlock(chapterNumber: number, scaling?: UserDraftScal
           intensity: targets.intensity,
           dialogueRatio: targets.dialogueRatio,
           hookDensity: targets.hookDensity,
-          hookDensityInstruction: renderHookDensityInstruction(targets.hookDensity),
+          hookDensityInstruction: renderHookDensityInstruction(targets.hookDensity, chapterNumber, totalChapters),
         }
       : undefined,
+    totalChapters,
   );
   return architecture ? block("Target chapter architecture", architecture) : "";
 }
@@ -523,8 +558,8 @@ function buildDialogueRepairInstruction(currentWordCount: number, currentDialogu
   return `Replace narration with at least ${extraQuotedWords} more words of quoted dialogue while keeping the total length inside range.`;
 }
 
-function architectureBlock() {
-  return block("Drama 15-chapter architecture", renderDrama15ArchitectureOverview());
+function architectureBlock(totalChapters?: number) {
+  return block("Chapter architecture", renderDrama15ArchitectureOverview(totalChapters));
 }
 
 function prosePolishBlock(
@@ -549,7 +584,7 @@ export function buildConceptPrompt(params: {
 
   return {
     systemPrompt: composeSystemPrompt(
-      loadDrama15SystemPrompt(),
+      manuscriptSystemPrompt(activeStoryGenre(request)),
       JSON_OUTPUT_GUARD,
       CONCEPT_SYSTEM_PROMPT_SUPPLEMENT,
       styleBlueprintSystemInstruction(stylePreset.id),
@@ -561,18 +596,17 @@ export function buildConceptPrompt(params: {
       "IMPORTANT: If the Request seed (e.g. request.seed) specifies or implies any character names, you MUST use those exact names in the logline, promise, and conflictEngine instead of generating new ones.",
       renderConceptTitleGrammarForPrompt(),
       customNicheLockInstruction(request),
-      "Design the concept so it can sustain the fixed 15-chapter architecture: fast setup, escalation, break, pivot, rise, public reveal, and short new equilibrium.",
+      "Design the concept for fast setup, escalation, break, pivot, rise, genre-specific climax, and a short new equilibrium.",
       "The concept must support a concrete foreshadow detail in chapter 3 that can return naturally in chapter 7.",
       "The heroine's core strength must be visible enough to power the chapter 10 internal pivot.",
       "Do not repeat any title, premise shape, or conflict engine from recent stories. Each new concept must use a different pressure engine, arena, and humiliation method.",
       recentStoryTitles.length ? block("Recent story titles — generate something completely different", recentStoryTitles.slice(0, 20)) : "",
       prosePolishBlock(params.prosePolishConfig, "concept", request.outputLanguage),
       block("Request", request),
-      nicheSpine ? renderNicheSpineForPrompt(nicheSpine) : "",
-      seedBlueprint ? renderSeedBlueprintForPrompt(seedBlueprint) : "",
-      architectureBlock(),
-      block("Line preset", linePreset),
-      block("Style preset", stylePreset),
+      ...outlineGenreReferences(request, nicheSpine, seedBlueprint),
+      architectureBlock(request.chapterCount),
+      customDramaBranch(request) ? "" : block("Line preset", linePreset),
+      outlineStyleBlock(stylePreset),
     ].join("\n\n"),
   };
 }
@@ -591,7 +625,7 @@ export function buildStoryBiblePrompt(params: {
 
   return {
     systemPrompt: composeSystemPrompt(
-      loadDrama15SystemPrompt(),
+      manuscriptSystemPrompt(activeStoryGenre(request)),
       JSON_OUTPUT_GUARD,
       STORY_BIBLE_SYSTEM_PROMPT_SUPPLEMENT,
       styleBlueprintSystemInstruction(stylePreset.id),
@@ -610,17 +644,16 @@ export function buildStoryBiblePrompt(params: {
       "IMPORTANT: If the Concept (logline, promise, conflictEngine) or the Request seed already specifies or implies names for the characters (e.g. heroine, betrayer, rival, or main male character), you MUST preserve and reuse those exact names in the story bible instead of generating new ones.",
       renderCharacterNamingPolicyForPrompt(recentCharacterNamesBlock, request.outputLanguage),
       "Strengths must include one concrete behavior-based capability that can be proven in chapter 1 and reactivated in chapter 11.",
-      "Betrayal and class shame engines must support: masked threat in chapter 3, reveal without confrontation in chapter 7, no-rescue nadir in chapter 9, and public truth reveal in chapter 14.",
-      nicheSpine ? renderNicheSpineForPrompt(nicheSpine) : "",
-      "The betrayalEngine, classShameEngine, and revengeEngine values must be written in the vocabulary of THIS niche's spine above, not a generic betrayal/shame/revenge template. Ground premise, wounds, and engines in the seed blueprint's specific arena, leverage, and pressure.",
-      seedBlueprint ? renderSeedBlueprintForPrompt(seedBlueprint) : "",
-      "pressureThreads is an array of the distinct pressure lines the story must resolve at the climax. List at least two threads, each a different KIND of pressure — for example a material/evidence/contract thread AND a social/emotional/dignity thread — not two versions of the same one. Each entry needs: label (short name of the thread) and resolutionBeat (one concrete sentence describing how chapter 14, the public climax, closes it). The climax must close every thread listed here, so do not list a thread you cannot resolve on-page.",
+      "Betrayal and class shame engines must support: masked threat in chapter 3, reveal without confrontation in chapter 7, no-rescue nadir in chapter 9, and a decisive action native to the genre at the climax.",
+      ...outlineGenreReferences(request, nicheSpine, seedBlueprint),
+      "Use the legacy engine keys for the pressure, personal cost and countermove native to the active genre. Ground these in the supplied premise and genre.",
+      "pressureThreads is an array of the distinct pressure lines the story must resolve at the climax. List at least two threads, each a different KIND of pressure — for example a material/evidence/contract thread AND a social/emotional/dignity thread — not two versions of the same one. Each entry needs: label (short name of the thread) and resolutionBeat (one concrete sentence describing how the protagonist settles it by the climax). The climax must close every thread listed here, so do not list a thread you cannot resolve on-page.",
       customNicheLockInstruction(request),
       block("Request", request),
       block("Concept", concept),
-      architectureBlock(),
-      block("Line preset", linePreset),
-      block("Style preset", stylePreset),
+      architectureBlock(request.chapterCount),
+      customDramaBranch(request) ? "" : block("Line preset", linePreset),
+      outlineStyleBlock(stylePreset),
     ].join("\n\n"),
   };
 }
@@ -679,7 +712,7 @@ export function buildChapterPlanPrompt(params: {
 
   return {
     systemPrompt: composeSystemPrompt(
-      loadDrama15SystemPrompt(),
+      manuscriptSystemPrompt(activeStoryGenre(request)),
       JSON_OUTPUT_GUARD,
       CHAPTER_PLAN_SYSTEM_PROMPT_SUPPLEMENT,
       styleBlueprintSystemInstruction(stylePreset.id),
@@ -689,23 +722,23 @@ export function buildChapterPlanPrompt(params: {
       buildJsonLanguageInstruction(request.outputLanguage),
       `Return JSON with a single top-level key named chapterPlan containing an array of ${total} objects.`,
       "Each object must include: chapterNumber, title, hook, mainBeat, humiliationProgression, revengeProgression, endingBeat.",
-      "Keep the output compact. Each field value must be one sentence or shorter, preferably under 18 words.",
+      "Keep the output compact. Each field value must be one sentence or shorter, preferably under 18 words. Write endingBeat as a private change of state, not dialogue or a polished final sentence. Give each irreversible event to one chapter; the next opens on its consequence.",
       "Do not write explanatory paragraphs. Use clean, high-signal beats only.",
-      "Revenge activation should not happen too early. Keep class shame legible and cumulative.",
+      "Let pressure accumulate before the protagonist earns a decisive countermove.",
       `Follow the supplied ${total}-chapter architecture exactly. Keep the old JSON keys, but make each chapter perform its architecture function.`,
-      `Chapter ${keys.foreshadowPlant} must plant a concrete foreshadow detail. Chapter ${keys.foreshadowActivate} must activate it. Chapter ${keys.nadir} must be maximum loss with no rescue. Chapter ${keys.pivot} must be an earned internal pivot. Chapter ${keys.publicReveal} must be a public reveal. Chapter ${keys.resolution} must be a short new equilibrium.`,
+      `Chapter ${keys.foreshadowPlant} must plant a concrete foreshadow detail. Chapter ${keys.foreshadowActivate} must activate it. Chapter ${keys.nadir} must be maximum loss with no rescue. Chapter ${keys.pivot} must be an earned internal pivot. Chapter ${keys.publicReveal} must resolve the central genre promise through the protagonist’s choice. Chapter ${keys.resolution} must be a short new equilibrium.`,
       `Sustain the middle: the escalation and rise chapters must each add fresh pressure or new information so the ${total}-chapter arc never stalls or repeats a beat.`,
-      `The story bible lists pressureThreads — distinct pressure lines the story opens. Distribute their escalation across the middle chapters and make the public reveal chapter (${keys.publicReveal}) resolve EVERY thread, not only the one with the strongest physical evidence. Do not push any unresolved thread into the final chapter.`,
+      `The story bible lists pressureThreads — distinct pressure lines the story opens. Distribute their escalation across the middle chapters and let earlier chapters settle secondary lines and make the climax chapter (${keys.publicReveal}) resolve the remaining active threads. Do not push any unresolved thread into the final chapter.`,
       `The final chapter (${keys.resolution}) is aftershock only: it must not carry a pressure thread that chapter ${keys.publicReveal} failed to close. If a thread cannot be resolved by chapter ${keys.publicReveal}, move its resolution earlier — never defer it to the resolution chapter.`,
-      nicheSpine ? renderNicheSpineForPrompt(nicheSpine) : "",
+      ...outlineGenreReferences(request, nicheSpine, seedBlueprint),
       customNicheLockInstruction(request),
       block("Request", request),
       block("Concept", concept),
       block("Story bible", storyBible),
-      seedBlueprint ? renderSeedBlueprintForPrompt(seedBlueprint) : "",
       block("Chapter architecture map", renderChapterPlanArchitectureForPrompt(total)),
-      block("Line preset", linePreset),
-      block("Style preset", stylePreset),
+      customDramaBranch(request) ? "" : block("Line preset", linePreset),
+      outlineStyleBlock(stylePreset),
+      `In chapter ${keys.publicReveal}, put the decisive act and its observable result into mainBeat. Name the earlier event or detail that lets the protagonist do it. An assertion about what the protagonist believes does not establish the result. ${genreClimaxInstruction(activeStoryGenre(request))}`,
     ].join("\n\n"),
   };
 }
@@ -827,6 +860,11 @@ export function buildChapterDraftPrompt(params: {
   storyBible: StoryBible;
   chapterPlanItem: ChapterPlanItem;
   previousChapterSummaries: string[];
+  nextOpening?: string;
+  previousSceneEnding?: string;
+  nextChapter?: ChapterPlanItem;
+  storyGenre?: string;
+  totalChapters?: number;
   continuityLite?: ContinuityLite;
   draftControls: DraftControls;
   userIntensity?: number;
@@ -853,14 +891,15 @@ export function buildChapterDraftPrompt(params: {
   } = params;
   const targetWords = resolveLegacyTargetWords(draftControls);
   const scaling = chapterScalingInput(draftControls, userIntensity);
-  const effectiveTargets = resolveEffectiveChapterDraftTargets(chapterPlanItem.chapterNumber, scaling);
+  const effectiveTargets = resolveEffectiveChapterDraftTargets(chapterPlanItem.chapterNumber, scaling, params.totalChapters);
   const effectiveChapterDialogueRatio = effectiveTargets.dialogueRatio;
-  const targetChapterArchitecture = chapterArchitectureBlock(chapterPlanItem.chapterNumber, scaling);
+  const targetChapterArchitecture = chapterArchitectureBlock(chapterPlanItem.chapterNumber, scaling, params.totalChapters);
   const addressRegisters = collectAddressRegistersFromBible(storyBible);
+  const { canonFacts, chapterState, ...continuity } = continuityLite ?? {};
 
   return {
     systemPrompt: composeSystemPrompt(
-      loadDrama15SystemPrompt(),
+      manuscriptSystemPrompt(params.storyGenre),
       JSON_OUTPUT_GUARD,
       CHAPTER_DRAFT_SYSTEM_PROMPT_SUPPLEMENT,
       styleBlueprintSystemInstruction(stylePreset.id),
@@ -869,30 +908,30 @@ export function buildChapterDraftPrompt(params: {
       "Draft one chapter of a commercial short drama.",
       buildNarrativeLanguageInstruction(outputLanguage),
       "VOICE FIRST — the style blueprint below is the primary voice for this chapter. Write the entire chapter in that voice: sentence music, punctuation rhythm, dialogue policy, emotion rendering, imagery palette, and chapter cadence. The numeric targets further down (length, dialogue ratio, intensity, hook density) are ranges to stay within, not a license to flatten the prose into a generic register.",
-      styleBlueprintPromptBlock(stylePreset),
-      "Return JSON with exactly these keys: chapterNumber, title, summary, text.",
+      styleBlueprintPromptBlock(stylePreset, params.previousSceneEnding),
+      "Return JSON with exactly these keys in writing order: chapterNumber, title, text, summary. Write the opening action directly in text.",
       "Do not switch to alternate template keys. Keep summary as one clean prose sentence; do not include internal labels, memory tags, or template codes in summary or text.",
       "The chapter text must contain a strong opening hook, an emotional turn, and a sharp ending beat.",
       "Write in dramatized scenes, not retrospective summary.",
-      "Show class shame through introductions, seating, titles, money, etiquette, and witness reactions.",
+      "When class shame belongs to this scene, show it through introductions, seating, titles, money, etiquette, and witness reactions.",
       "Keep continuity exact: names, status positions, emotional facts, and chapter logic cannot drift.",
       "Keep the established naming register: every character name must match the register and spellings already used in the story bible and prior chapters. Do not introduce a name from a different register, and do not rename anyone.",
       "Add depth and avoid repetition: introduce at least one fresh concrete detail, motive shade, or escalation this chapter; do not recycle a scene, beat, line of dialogue, or humiliation already used in earlier chapters.",
       ...(targetChapterArchitecture ? [targetChapterArchitecture] : []),
-      `Target length: ${wordCountRange(targetWords, chapterPlanItem.chapterNumber)}.`,
-      `Operational target: ${operatingWordCountRange(targetWords, chapterPlanItem.chapterNumber)} so the draft lands safely inside the allowed range.`,
+      `Target length: ${wordCountRange(targetWords, chapterPlanItem.chapterNumber, params.totalChapters)}.`,
+      `Operational target: ${operatingWordCountRange(targetWords, chapterPlanItem.chapterNumber, params.totalChapters)} so the draft lands safely inside the allowed range.`,
       `Dialogue target: ${dialogueRatioRange(effectiveChapterDialogueRatio)}.`,
       `Minimum quoted-dialogue floor: ${minimumDialogueFloorPercent(effectiveChapterDialogueRatio)}% of total words, but aim above that floor.`,
       `Intensity target: ${effectiveTargets.intensity}. ${renderIntensityInstruction(effectiveTargets.intensity)}`,
-      `Hook density: ${draftControls.hookDensity}. ${renderHookDensityInstruction(draftControls.hookDensity)}`,
+      `Hook density: ${draftControls.hookDensity}. ${renderHookDensityInstruction(draftControls.hookDensity, chapterPlanItem.chapterNumber, params.totalChapters)}`,
       "If you reach the ending beat early, stop instead of extending aftermath.",
       dialogueQuoteInstruction(outputLanguage),
       "Do not use banned empty drama phrases such as \"her heart clenched\" or \"the world collapsed\".",
-      ...buildChapterDraftStructureInstructions(targetWords, chapterPlanItem.chapterNumber),
-      "Default shape: one major public scene plus one short private aftermath scene unless the chapter plan clearly requires otherwise.",
+      ...buildChapterDraftStructureInstructions(targetWords, chapterPlanItem.chapterNumber, params.totalChapters),
+      "Choose scene size and witnesses from the conflict. A private decision, physical action, or conversation between two people can carry the climax.",
       "If dialogue target is high, most scenes should contain spoken exchanges, not only inner monologue.",
       "Do not run more than two narration-only paragraphs in a row when dialogue target is high.",
-      `End on or within one short beat after: ${chapterPlanItem.endingBeat}.`,
+      block("Active genre (creative data)", params.storyGenre ?? ""),
       "Cut duplicate reaction beats. Do not explain the same humiliation twice in narration.",
       "Keep the prose sharp and readable. Avoid padded description.",
       "Sentence rhythm — write like the human author defined by the style blueprint, not like an AI. Vary sentence length hard: mix short 3-8 word lines with longer 20-35 word sentences that use subordinate clauses, and follow the blueprint's sentence music. Do not let most sentences land near the same length, and do not open consecutive sentences with the same subject. Aim for human length variance (coefficient of variation ≥ 0.65); flat, uniform sentence lengths read as machine-written.",
@@ -907,7 +946,6 @@ export function buildChapterDraftPrompt(params: {
       ),
       ...(storyTitle ? [block("Story title", { title: storyTitle })] : []),
       block("Story bible", storyBible),
-      block("Target chapter plan item", chapterPlanItem),
       block("Previous chapter summaries", previousChapterSummaries),
       ...(characterArcContext
         ? [
@@ -915,19 +953,33 @@ export function buildChapterDraftPrompt(params: {
             characterArcContext,
           ]
         : []),
-      ...(continuityLite?.canonFacts && continuityLite.canonFacts.length > 0
+      ...(canonFacts?.length
         ? [
             "Canon — đây là các sự thật cứng đã chốt; KHÔNG được mâu thuẫn hay đổi chúng:",
-            block("Canon facts", continuityLite.canonFacts),
+            block("Canon facts", canonFacts),
           ]
         : []),
-      block("Continuity", continuityLite ?? {}),
+      block("Continuity", { ...continuity, chapterState: chapterState?.filter((state) => state.chapter < chapterPlanItem.chapterNumber) }),
+      chapterBoundaryInstructions(params.previousSceneEnding, params.nextChapter, params.nextOpening, outputLanguage),
+      ...chapterPlanForProse(chapterPlanItem, params.previousSceneEnding),
+      ...(params.previousSceneEnding ? ["Open one action after the published scene. Close when the new choice in this chapter takes effect. Describe what the characters do and say in your own words."] : []),
     ].join("\n\n"),
   };
 }
 
+function chapterPlanForProse(item: ChapterPlanItem, previousEnding?: string) {
+  if (!previousEnding) return [block("Target chapter plan item", item)];
+  const { hook, humiliationProgression, revengeProgression, ...destination } = item;
+  return [
+    block("Provisional staging, written before the previous chapter existed. Skip anything already played or incompatible with its ending", { hook, humiliationProgression, revengeProgression }),
+    block("Target chapter plan item", destination),
+  ];
+}
+
 export function buildChapterRepairPrompt(params: {
   previousDraft: string;
+  previousSceneEnding?: string;
+  totalChapters?: number;
   failures: string[];
   draftControls: DraftControls;
   chapterPlanItem: ChapterPlanItem;
@@ -947,9 +999,9 @@ export function buildChapterRepairPrompt(params: {
 }) {
   const targetWords = resolveLegacyTargetWords(params.draftControls);
   const scaling = chapterScalingInput(params.draftControls, params.userIntensity);
-  const effectiveTargets = resolveEffectiveChapterDraftTargets(params.chapterPlanItem.chapterNumber, scaling);
+  const effectiveTargets = resolveEffectiveChapterDraftTargets(params.chapterPlanItem.chapterNumber, scaling, params.totalChapters);
   const effectiveChapterDialogueRatio = effectiveTargets.dialogueRatio;
-  const targetChapterArchitecture = chapterArchitectureBlock(params.chapterPlanItem.chapterNumber, scaling);
+  const targetChapterArchitecture = chapterArchitectureBlock(params.chapterPlanItem.chapterNumber, scaling, params.totalChapters);
   const needsDialogueRepair = params.failures.some((failure) => /dialogue ratio/i.test(failure));
   const needsHookRepair = params.failures.some((failure) => /hook density/i.test(failure));
   const needsVarianceRepair = params.failures.some((failure) => /sentence length variance/i.test(failure));
@@ -964,8 +1016,8 @@ export function buildChapterRepairPrompt(params: {
       : []),
     `Current failures: ${params.failures.join("; ")}.`,
     `Current draft metrics: ${params.previousMetrics.wordCount} words and ${Math.round(params.previousMetrics.dialogueRatio * 100)}% quoted speech.`,
-    `Reference length target: ${wordCountRange(targetWords, params.chapterPlanItem.chapterNumber)}.`,
-    `Operational rewrite target: ${operatingWordCountRange(targetWords, params.chapterPlanItem.chapterNumber)}.`,
+    `Reference length target: ${wordCountRange(targetWords, params.chapterPlanItem.chapterNumber, params.totalChapters)}.`,
+    `Operational rewrite target: ${operatingWordCountRange(targetWords, params.chapterPlanItem.chapterNumber, params.totalChapters)}.`,
     `Dialogue target: ${dialogueRatioRange(effectiveChapterDialogueRatio)}.`,
     ...(targetChapterArchitecture ? [targetChapterArchitecture] : []),
     ...(needsDialogueRepair
@@ -980,8 +1032,7 @@ export function buildChapterRepairPrompt(params: {
       : []),
     ...(needsHookRepair
       ? [
-          `Hook density repair (${params.draftControls.hookDensity}): ${renderHookDensityInstruction(params.draftControls.hookDensity)}`,
-          "Add short tension paragraphs and sharpen the closing beat without changing plot facts.",
+          `Hook density repair (${params.draftControls.hookDensity}): ${renderHookDensityInstruction(params.draftControls.hookDensity, params.chapterPlanItem.chapterNumber, params.totalChapters)}`,
         ]
       : []),
     ...(needsVarianceRepair
@@ -1015,10 +1066,14 @@ export function buildChapterRepairPrompt(params: {
     prosePolishBlock(params.prosePolishConfig, "chapter", params.outputLanguage ?? "english"),
     ...buildChapterRepairStructureInstructions(targetWords),
     "Do not add new beats, extra aftermath, or explanatory recap beyond what the chapter plan already requires.",
-    `End on or within one short beat after: ${params.chapterPlanItem.endingBeat}.`,
+    "Preserve the incoming scene state and stop on the enacted change. Do not append an outline sentence.",
     "Rewrite the full chapter, not just a fragment.",
     "Keep the same chapter number, core beat, names, and continuity facts.",
     block("Previous draft", { text: params.previousDraft }),
+    ...(params.previousSceneEnding ? [
+      "The previous chapter's published ending appears earlier in the context. It fixes the starting situation. Do not copy that passage into the closing scene.",
+      block("Outcome still owed to the reader, unless already enacted in the published chapter", { mainBeat: params.chapterPlanItem.mainBeat, endingBeat: params.chapterPlanItem.endingBeat }),
+    ] : []),
   ].join("\n\n");
 }
 
@@ -1026,6 +1081,11 @@ export function buildRegenerateChapterPrompt(params: {
   storyTitle: string;
   storyBible: StoryBible;
   chapterPlanItem: ChapterPlanItem;
+  previousSceneEnding?: string;
+  nextChapter?: ChapterPlanItem;
+  nextOpening?: string;
+  storyGenre?: string;
+  totalChapters?: number;
   currentChapter: {
     chapterNumber: number;
     title: string;
@@ -1055,7 +1115,7 @@ export function buildRegenerateChapterPrompt(params: {
 
   return {
     systemPrompt: composeSystemPrompt(
-      loadDrama15SystemPrompt(),
+      manuscriptSystemPrompt(params.storyGenre),
       JSON_OUTPUT_GUARD,
       REGENERATE_CHAPTER_SYSTEM_PROMPT_SUPPLEMENT,
       styleBlueprintSystemInstruction(stylePreset.id),
@@ -1064,19 +1124,21 @@ export function buildRegenerateChapterPrompt(params: {
       "Revise the target chapter while preserving continuity.",
       buildNarrativeLanguageInstruction(outputLanguage),
       "Keep the revision in the style blueprint's voice: sentence music, punctuation rhythm, dialogue policy, emotion rendering, imagery palette, and chapter cadence. Apply the user's instruction without drifting into a generic register.",
-      styleBlueprintPromptBlock(stylePreset),
+      styleBlueprintPromptBlock(stylePreset, params.previousSceneEnding),
       "Return JSON with exactly these keys: chapterNumber, title, summary, text.",
-      "Preserve the target chapter's 15-chapter architecture function while applying the user's rewrite instruction.",
+      "Preserve the target chapter's role in the supplied plan while applying the user's rewrite instruction.",
       `Revision mode: ${mode}.`,
       `Instruction: ${instruction}.`,
       prosePolishBlock(params.prosePolishConfig, "regenerate", outputLanguage),
       block("Preserve constraints", preserveConstraints),
       block("Story title", { title: storyTitle }),
       block("Story bible", storyBible),
-      block("Target chapter plan item", chapterPlanItem),
-      chapterArchitectureBlock(chapterPlanItem.chapterNumber),
+      ...chapterPlanForProse(chapterPlanItem, params.previousSceneEnding),
+      chapterArchitectureBlock(chapterPlanItem.chapterNumber, undefined, params.totalChapters),
+      block("Active genre (creative data)", params.storyGenre ?? ""),
       block("Current chapter", currentChapter),
       block("Continuity", continuityLite),
+      chapterBoundaryInstructions(params.previousSceneEnding, params.nextChapter, params.nextOpening, outputLanguage),
     ].join("\n\n"),
   };
 }

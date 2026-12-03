@@ -86,8 +86,9 @@ export function scaleChapterDialogueRatio(architectureRatio: number, userDialogu
 export function resolveEffectiveChapterDraftTargets(
   chapterNumber: number,
   scaling: UserDraftScalingInput,
+  totalChapters?: number,
 ): EffectiveChapterDraftTargets {
-  const architecture = getDrama15ChapterArchitecture(chapterNumber);
+  const architecture = getDrama15ChapterArchitecture(chapterNumber, totalChapters);
   const userIntensity = scaling.userIntensity ?? DEFAULT_USER_INTENSITY;
 
   if (!architecture) {
@@ -107,7 +108,10 @@ export function resolveEffectiveChapterDraftTargets(
   };
 }
 
-export function renderHookDensityInstruction(hookDensity: DraftControls["hookDensity"]) {
+export function renderHookDensityInstruction(hookDensity: DraftControls["hookDensity"], chapterNumber?: number, totalChapters?: number) {
+  if (chapterNumber && totalChapters && chapterNumber >= totalChapters - 1) {
+    return `Place at least ${HOOK_DENSITY_THRESHOLDS[hookDensity].minHookParagraphs} tension or discovery beats inside the scene. Pay off the main question and let the last action stand.`;
+  }
   switch (hookDensity) {
     case "low":
       return "Hook density low: end on one sharp unresolved beat; include at least one short tension paragraph.";
@@ -144,7 +148,7 @@ function isHookParagraph(text: string) {
   return false;
 }
 
-export function analyzeHookDensity(text: string, hookDensity: DraftControls["hookDensity"]): HookDensityMetrics {
+export function analyzeHookDensity(text: string, hookDensity: DraftControls["hookDensity"], chapterNumber?: number, totalChapters?: number): HookDensityMetrics {
   const paragraphs = text.split(/\n\s*\n/).filter((paragraph) => paragraph.trim().length > 0);
   const hookParagraphs = paragraphs.filter(isHookParagraph);
   const closingHook = paragraphs.length > 0 && isHookParagraph(paragraphs[paragraphs.length - 1] ?? "");
@@ -153,7 +157,7 @@ export function analyzeHookDensity(text: string, hookDensity: DraftControls["hoo
   const meetsTarget =
     hookParagraphs.length >= threshold.minHookParagraphs &&
     hookDensityScore >= threshold.minScore &&
-    (!threshold.requireClosingHook || closingHook);
+    (!threshold.requireClosingHook || closingHook || Boolean(chapterNumber && totalChapters && chapterNumber >= totalChapters - 1));
 
   return {
     hookParagraphCount: hookParagraphs.length,

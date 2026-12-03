@@ -14,12 +14,12 @@ StoryStatus _statusFromString(Object? raw) {
 
 /// Kết quả của `POST /stories` khi tạo bản thảo thành công (HTTP 201).
 ///
-/// Backend trả `{ storyId, status, quota }` (Req 5.1, 7.4).
+/// API có thể gửi thêm hạn mức khi tài khoản có hạn mức.
 class CreateStoryResult {
   const CreateStoryResult({
     required this.storyId,
     required this.status,
-    required this.quota,
+    this.quota,
   });
 
   /// Mã định danh truyện vừa tạo, dùng để mở luồng SSE.
@@ -29,13 +29,15 @@ class CreateStoryResult {
   final StoryStatus status;
 
   /// Hạn mức truyện cập nhật sau khi tiêu thụ một lượt tạo.
-  final QuotaSnapshot quota;
+  final QuotaSnapshot? quota;
 
   factory CreateStoryResult.fromJson(Map<String, dynamic> json) {
     return CreateStoryResult(
       storyId: json['storyId'] as String,
       status: _statusFromString(json['status']),
-      quota: QuotaSnapshot.fromJson(json['quota'] as Map<String, dynamic>),
+      quota: json['quota'] is Map<String, dynamic>
+          ? QuotaSnapshot.fromJson(json['quota'] as Map<String, dynamic>)
+          : null,
     );
   }
 }

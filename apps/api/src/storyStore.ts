@@ -1,7 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { hasResumableStoryPayload } from '../../../src/modules/orchestrator/story-resume.js';
-import type { RelationshipGraph, StoryPayload } from '../../../src/types/story.js';
+import type { Chapter, RelationshipGraph, StoryPayload } from '../../../src/types/story.js';
 import type { AuthenticatedUser } from './supabaseServer.js';
 
 export type StoredStoryStatus = 'queued' | 'running' | 'completed' | 'failed';
@@ -88,7 +87,7 @@ export class StoryStore {
   async listStories(user: AuthenticatedUser): Promise<StoredStorySummary[]> {
     const { data, error } = await this.supabase
       .from('stories')
-      .select('id,title,status,created_at,updated_at,completed_at,error,story_payload')
+      .select('id,title,status,created_at,updated_at,completed_at,error,story_payload,request_chapters:request->>chapterCount')
       .eq('user_id', user.id)
       .order('updated_at', { ascending: false });
 
@@ -99,13 +98,20 @@ export class StoryStore {
   async getStory(user: AuthenticatedUser, id: string): Promise<StoredStoryDetail | null> {
     const { data, error } = await this.supabase
       .from('stories')
-      .select('id,title,status,created_at,updated_at,completed_at,error,config,story_payload,relationship_graph')
+      .select('id,title,status,created_at,updated_at,completed_at,error,config,story_payload,relationship_graph,request_chapters:request->>chapterCount')
       .eq('user_id', user.id)
       .eq('id', id)
       .maybeSingle();
 
     if (error) throw error;
     return data ? toDetail(data) : null;
+  }
+
+  async getGenerationRequest(userId: string, id: string) {
+    const { data, error } = await this.supabase.from('stories').select('request')
+      .eq('user_id', userId).eq('id', id).maybeSingle();
+    if (error) throw error;
+    return data?.request;
   }
 
   // ─── Public (partner-facing) reads ──────────────────────────────────────
@@ -174,6 +180,31 @@ export class StoryStore {
     if (error) throw error;
   }
 
+  async saveRewrittenChapter(user: AuthenticatedUser, snapshot: StoredStoryDetail, revised: Chapter) {
+    const expected = snapshot.storyPayload?.chapters.find(c => c.chapterNumber === revised.chapterNumber);
+    let latest: StoredStoryDetail | null = snapshot;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!expected || !latest?.storyPayload || latest.status !== 'completed') return null;
+      const story = latest.storyPayload;
+      const current = story.chapters.find(c => c.chapterNumber === revised.chapterNumber);
+      if (!current || current.text !== expected.text || current.title !== expected.title || current.summary !== expected.summary) return null;
+      const updatedAt = new Date(Math.max(Date.now(), Date.parse(latest.updatedAt) + 1)).toISOString();
+      const merged = {
+        ...story, title: latest.title,
+        chapters: story.chapters.map(c => c.chapterNumber === revised.chapterNumber ? revised : c),
+        meta: { ...story.meta, generatedAt: updatedAt },
+      };
+      const { data, error } = await this.supabase.from('stories')
+        .update({ story_payload: merged, updated_at: updatedAt })
+        .eq('id', latest.id).eq('user_id', user.id).eq('status', 'completed').eq('updated_at', latest.updatedAt)
+        .select('id').maybeSingle();
+      if (error) throw error;
+      if (data) return merged;
+      latest = await this.getStory(user, snapshot.id);
+    }
+    return null;
+  }
+
   async renameStory(user: AuthenticatedUser, id: string, title: string) {
     const { data, error } = await this.supabase
       .from('stories')
@@ -220,7 +251,7 @@ function toSummary(row: Record<string, unknown>): StoredStorySummary {
     updatedAt: String(row.updated_at),
     completedAt: typeof row.completed_at === 'string' ? row.completed_at : undefined,
     chapterCount: payload?.chapters?.length ?? 0,
-    canResume: Boolean(payload) && hasResumableStoryPayload(payload),
+    canResume: row.status !== 'completed' && Boolean(payload || row.request_chapters),
     error: typeof row.error === 'string' ? row.error : undefined,
   };
 }

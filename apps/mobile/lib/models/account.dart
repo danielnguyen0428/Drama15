@@ -58,7 +58,7 @@ class AccountSnapshot {
   final PlanTier plan;
 
   /// Hạn mức bản thảo truyện trong ngày (`Story_Quota`).
-  final QuotaSnapshot storyQuota;
+  final QuotaSnapshot? storyQuota;
 
   /// Hạn mức gợi ý kịch bản trong ngày (`Setup_Suggestion_Quota`); tùy chọn.
   final QuotaSnapshot? setupSuggestionQuota;
@@ -73,7 +73,7 @@ class AccountSnapshot {
     final rawQuota = json['quota'];
     final storyQuota = rawQuota is Map
         ? QuotaSnapshot.fromJson(Map<String, dynamic>.from(rawQuota))
-        : const QuotaSnapshot(remaining: 0, limit: 0);
+        : null;
     final rawSuggestionQuota = json['setupSuggestionQuota'];
     final setupSuggestionQuota = rawSuggestionQuota is Map
         ? QuotaSnapshot.fromJson(Map<String, dynamic>.from(rawSuggestionQuota))

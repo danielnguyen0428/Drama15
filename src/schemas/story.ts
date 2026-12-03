@@ -7,7 +7,7 @@ import {
 
 export const MAX_SETTING_SEED_LENGTH = 4_000;
 
-function createChapterSummary(text: string) {
+export function createChapterSummary(text: string) {
   const trimmed = text.trim();
   if (!trimmed) {
     return "";
@@ -126,7 +126,10 @@ export const AddressTargetSchema = z.object({
 
 export const AddressRegisterSchema = z.object({
   selfReference: z.string().min(1),
-  toOthers: z.record(z.string(), AddressTargetSchema).default({}),
+  toOthers: z.record(z.string(), z.union([
+    AddressTargetSchema,
+    z.string().trim().min(1).transform(call => ({ call })),
+  ])).default({}),
   forbiddenTerms: z.array(z.string().min(1)).default([]),
   narratorThirdPerson: z.string().optional(),
 });
@@ -382,6 +385,9 @@ export const GenerateChapterRequestSchema = z
     chapterPlan: z.array(ChapterPlanItemSchema).min(15).max(17),
     chapterNumber: z.number().int().min(1).max(17),
     previousChapterSummaries: z.array(z.string().min(1)).default([]),
+    previousSceneEnding: z.string().max(2000).optional(),
+    nextSceneOpening: z.string().max(2000).optional(),
+    storyGenre: z.string().optional(),
     draftControls: DraftControlsSchema.optional(),
     userIntensity: z.number().min(0).max(1).optional(),
     stylePreset: z.string().trim().min(1).optional(),

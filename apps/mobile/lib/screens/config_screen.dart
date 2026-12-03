@@ -251,8 +251,7 @@ class _QuotaSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final storyRemaining = quota.storyQuota?.remaining ?? 0;
-    final storyLimit = quota.storyQuota?.limit ?? 5;
+    final storyQuota = quota.storyQuota;
     final suggestRemaining = quota.suggestionQuota?.remaining;
     final suggestLimit = quota.suggestionQuota?.limit;
 
@@ -274,8 +273,8 @@ class _QuotaSection extends StatelessWidget {
             _QuotaRow(
               icon: Icons.auto_stories,
               label: strings.quotaStoryLabel,
-              value: strings.quotaStoryValue(storyRemaining, storyLimit),
-              highlight: storyRemaining <= 0,
+              value: storyQuota == null ? '—' : strings.quotaStoryValue(storyQuota.remaining, storyQuota.limit),
+              highlight: storyQuota != null && storyQuota.remaining <= 0,
             ),
             const Divider(height: 20),
             _QuotaRow(

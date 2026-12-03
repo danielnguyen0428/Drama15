@@ -38,7 +38,9 @@ import {
   buildStoryBiblePrompt,
 } from "../prompts/story-prompts";
 import { createSeedBlueprint, type SeedHistoryEntry } from "../prompts/seed-blueprint";
-import { resolveNicheSpine } from "../prompts/niche-spine";
+import { previousSceneEnding } from "../prompts/chapter-boundary";
+import { repeatsEnactedEnding, repeatsPreviousClosingPassage } from "../core-pipeline/validators/explanatory-coda";
+import { activeStoryGenre, resolveNicheSpine } from "../prompts/niche-spine";
 import { resolveComplexityChapterCount, clampChapterCount } from "../prompts/drama15-chapter-architecture";
 import { getLocalProsePolishConfig, type LocalProsePolishConfig, type ProsePolishTarget } from "../presets/prose-polish-config";
 import { postProcessProseHumanizer } from "../postprocessors/prose-humanizer-post-processor";
@@ -637,7 +639,9 @@ export class StoryOrchestrator {
               storyBible: outline.storyBible,
               chapterPlan: outline.chapterPlan,
               chapterNumber: chapterPlanItem.chapterNumber,
-              previousChapterSummaries: chapters.map(summarizeChapter),
+              previousSceneEnding: previousSceneEnding(chapters, chapterPlanItem.chapterNumber),
+              storyGenre: activeStoryGenre(request),
+              previousChapterSummaries: chapters.map(c => c.summary),
               draftControls: request.draftControls,
               userIntensity: request.storyControls.intensity,
               outputLanguage: request.outputLanguage,
@@ -717,10 +721,6 @@ export class StoryOrchestrator {
     }
 
     const poster = await posterPromise;
-    const evaluationModels: PostProcessModels = {
-      rewriter: outline.meta.modelAliases.rewriter ?? outline.meta.modelAliases.drafter,
-      fallback: outline.meta.modelAliases.fallback,
-    };
     const baseAssembledStoryPayload = StoryPayloadSchema.parse({
       ...outline,
       request: {
@@ -758,28 +758,7 @@ export class StoryOrchestrator {
         label: "Hoàn tất truyện",
         detail: "Đang kiểm tra bản thảo đã ghép.",
       },
-      async () => {
-        const evaluations = await this.runManuscriptEvaluations(baseAssembledStoryPayload, evaluationModels);
-        if (!evaluations.readerPanel && !evaluations.manuscriptReview) {
-          return baseAssembledStoryPayload;
-        }
-        const withReports = StoryPayloadSchema.parse({
-          ...baseAssembledStoryPayload,
-          meta: {
-            ...baseAssembledStoryPayload.meta,
-            ...evaluations,
-          },
-        });
-        const { chapters: revisedChapters, revised } = await this.maybeRunRevisionLoop(withReports, evaluations);
-        if (revised.length === 0) {
-          return withReports;
-        }
-        return StoryPayloadSchema.parse({
-          ...withReports,
-          chapters: revisedChapters,
-          meta: { ...withReports.meta, generatedAt: new Date().toISOString() },
-        });
-      },
+      () => this.evaluateFinalManuscript(baseAssembledStoryPayload),
       `Đã ghép ${chapters.length} chương.`,
     );
   }
@@ -788,12 +767,13 @@ export class StoryOrchestrator {
     const storyPayload = validateStoryPayload(storyPayloadInput);
     const remainingChapterPlan = getRemainingChapterPlanItems(storyPayload);
 
-    if (remainingChapterPlan.length === 0) {
-      return storyPayload;
-    }
-
     const totalStages = remainingChapterPlan.length + 1;
     const progress = resolveProgressOptions(progressOptions, "full", totalStages);
+    if (remainingChapterPlan.length === 0) {
+      return runProgressStage(progress, 1, {
+        id: "finalize-resumed-story", label: "Hoàn tất truyện", detail: "Đang kiểm tra bản thảo đã đủ chương.",
+      }, () => this.evaluateFinalManuscript(storyPayload), `Đã ghép ${storyPayload.chapters.length} chương.`);
+    }
     const chapters: Chapter[] = [...storyPayload.chapters].sort((left, right) => left.chapterNumber - right.chapterNumber);
     let relationshipGraph = storyPayload.relationshipGraph ?? createInitialRelationshipGraph(storyPayload.storyBible);
     const memoryStore: CharacterMemoryStore = createEmptyMemoryStore();
@@ -813,38 +793,43 @@ export class StoryOrchestrator {
     // Per-run phrase-reuse index (instance-scoped, not a shared singleton) so
     // concurrent resumes on the same web process never contaminate each other.
     const phraseReuseIndex = createPhraseReuseIndex();
-    for (const chapter of chapters) {
-      indexChapter(phraseReuseIndex, chapter.chapterNumber, chapter.text);
-      // Re-extract facts for prior chapters and replay them into the tracker +
-      // memory store + relationship graph so drift checks and the drafting
-      // context see the accumulated arc, not an empty store.
-      try {
-        const factSheet = await extractCharacterFacts(
-          chapter.text,
-          chapter.chapterNumber,
-          storyPayload.storyBible,
-          storyPayload.request.outputLanguage,
-          this.routerClient,
-        );
-        memoryStore.chapters = addFactSheet(memoryStore, factSheet).chapters;
-        relationshipGraph = applyCharacterFactsToRelationshipGraph(relationshipGraph, factSheet);
-        continuityTracker.recordChapter(
-          {
-            chapterNumber: chapter.chapterNumber,
-            title: chapter.title,
-            summary: chapter.summary,
-            text: chapter.text,
-          },
-          factSheet,
-        );
-      } catch {
-        // Fail-open: if a prior chapter cannot be re-analyzed, resume still runs
-        // with whatever memory was reconstructed so far.
+    let stageIndex = 0;
+    for (const chapterPlanItem of [...storyPayload.chapterPlan].sort((a, b) => a.chapterNumber - b.chapterNumber)) {
+      const saved = chapters.find((item) => item.chapterNumber === chapterPlanItem.chapterNumber);
+      if (saved) {
+        indexChapter(phraseReuseIndex, saved.chapterNumber, saved.text);
+        // Re-extract facts for prior chapters and replay them into the tracker +
+        // memory store + relationship graph so drift checks and the drafting
+        // context see the accumulated arc, not an empty store.
+        try {
+          const factSheet = await extractCharacterFacts(
+            saved.text,
+            saved.chapterNumber,
+            storyPayload.storyBible,
+            storyPayload.request.outputLanguage,
+            this.routerClient,
+            this.modelAliasOverride,
+          );
+          memoryStore.chapters = addFactSheet(memoryStore, factSheet).chapters;
+          relationshipGraph = applyCharacterFactsToRelationshipGraph(relationshipGraph, factSheet);
+          continuityTracker.recordChapter(
+            {
+              chapterNumber: saved.chapterNumber,
+              title: saved.title,
+              summary: summarizeChapter(saved, chapterPlanItem.endingBeat),
+              text: saved.text,
+            },
+            factSheet,
+          );
+        } catch {
+          // Fail-open: if a prior chapter cannot be re-analyzed, resume still runs
+          // with whatever memory was reconstructed so far.
+        }
+        continue;
       }
-    }
 
-    for (const [index, chapterPlanItem] of remainingChapterPlan.entries()) {
-      const stageIndex = index + 1;
+      stageIndex++;
+      const priorChapters = chapters.filter((item) => item.chapterNumber < chapterPlanItem.chapterNumber);
       const chapterStage = {
         id: `resume-chapter-${chapterPlanItem.chapterNumber}`,
         label: `Viết tiếp chương ${chapterPlanItem.chapterNumber}/${storyPayload.chapterPlan.length}`,
@@ -860,14 +845,15 @@ export class StoryOrchestrator {
               storyBible: storyPayload.storyBible,
               chapterPlan: storyPayload.chapterPlan,
               chapterNumber: chapterPlanItem.chapterNumber,
-              previousChapterSummaries: chapters
-                .filter((item) => item.chapterNumber < chapterPlanItem.chapterNumber)
-                .map(summarizeChapter),
+              previousSceneEnding: previousSceneEnding(chapters, chapterPlanItem.chapterNumber),
+              storyGenre: activeStoryGenre(storyPayload.request),
+              previousChapterSummaries: priorChapters.map(c => summarizeChapter(c, storyPayload.chapterPlan.find(p => p.chapterNumber === c.chapterNumber)?.endingBeat)),
+              nextSceneOpening: chapters.find((item) => item.chapterNumber === chapterPlanItem.chapterNumber + 1)?.text.slice(0, 2000),
               draftControls: storyPayload.request.draftControls,
               userIntensity: storyPayload.request.storyControls.intensity,
               outputLanguage: storyPayload.request.outputLanguage,
               storyTitle: storyPayload.title,
-              voiceLock: this.computeVoiceLock(chapters),
+              voiceLock: this.computeVoiceLock(priorChapters),
               corpusReference: this.buildCorpusReference(storyPayload.request, chapterPlanItem.chapterNumber),
               memoryStore,
               continuityTracker,
@@ -960,10 +946,6 @@ export class StoryOrchestrator {
         })(),
       },
     });
-    const evaluationModels: PostProcessModels = {
-      rewriter: storyPayload.meta.modelAliases.rewriter ?? storyPayload.meta.modelAliases.drafter,
-      fallback: storyPayload.meta.modelAliases.fallback,
-    };
     return runProgressStage(
       progress,
       totalStages,
@@ -972,30 +954,23 @@ export class StoryOrchestrator {
         label: "Hoàn tất truyện",
         detail: "Đang kiểm tra bản thảo viết tiếp đã ghép.",
       },
-      async () => {
-        const evaluations = await this.runManuscriptEvaluations(assembledStoryPayload, evaluationModels);
-        if (!evaluations.readerPanel && !evaluations.manuscriptReview) {
-          return assembledStoryPayload;
-        }
-        const withReports = StoryPayloadSchema.parse({
-          ...assembledStoryPayload,
-          meta: {
-            ...assembledStoryPayload.meta,
-            ...evaluations,
-          },
-        });
-        const { chapters: revisedChapters, revised } = await this.maybeRunRevisionLoop(withReports, evaluations);
-        if (revised.length === 0) {
-          return withReports;
-        }
-        return StoryPayloadSchema.parse({
-          ...withReports,
-          chapters: revisedChapters,
-          meta: { ...withReports.meta, generatedAt: new Date().toISOString() },
-        });
-      },
+      () => this.evaluateFinalManuscript(assembledStoryPayload),
       `Đã ghép ${chapters.length} chương.`,
     );
+  }
+
+  private async evaluateFinalManuscript(story: StoryPayload) {
+    const aliases = story.meta.modelAliases;
+    const evaluations = await this.runManuscriptEvaluations(story, {
+      rewriter: aliases.rewriter ?? aliases.drafter, fallback: aliases.fallback,
+    });
+    if (!evaluations.readerPanel && !evaluations.manuscriptReview) return story;
+    const withReports = StoryPayloadSchema.parse({ ...story, meta: { ...story.meta, ...evaluations } });
+    const revision = await this.maybeRunRevisionLoop(withReports, evaluations);
+    if (!revision.revised.length) return withReports;
+    return StoryPayloadSchema.parse({
+      ...withReports, chapters: revision.chapters, meta: { ...withReports.meta, generatedAt: new Date().toISOString() },
+    });
   }
 
   async generateChapter(
@@ -1052,11 +1027,17 @@ export class StoryOrchestrator {
     // not just the post-hoc consistency check.
     const characterArcContext = continuityTracker?.toPromptContext();
 
+    const qualityPlan = { totalChapters: parsed.chapterPlan.length, endingBeat: chapterPlanItem.endingBeat, previousEnding: parsed.previousSceneEnding };
     const chapterPrompt = buildChapterDraftPrompt({
       storyTitle: parsed.storyTitle,
       storyBible: parsed.storyBible,
       chapterPlanItem,
       previousChapterSummaries: parsed.previousChapterSummaries,
+      previousSceneEnding: parsed.previousSceneEnding,
+      nextOpening: parsed.nextSceneOpening,
+      storyGenre: parsed.storyGenre,
+      totalChapters: parsed.chapterPlan.length,
+      nextChapter: parsed.chapterPlan.find((item) => item.chapterNumber === parsed.chapterNumber + 1),
       continuityLite: enhancedContinuity,
       characterArcContext,
       draftControls,
@@ -1125,17 +1106,20 @@ export class StoryOrchestrator {
           parsed.userIntensity,
           addressRegisters,
           phraseReuseIndex,
+          qualityPlan,
         );
 
         // ─── Character Consistency Check ──────────────────────────────────
         let driftReport: DriftReport | null = null;
-        if (outputLanguage === "vietnamese" || (memoryStore && memoryStore.chapters.size > 0)) {
+        if (parsed.previousSceneEnding || outputLanguage === "vietnamese" || (memoryStore && memoryStore.chapters.size > 0)) {
           driftReport = await validateConsistency(
             chapter.text,
             parsed.chapterNumber,
             parsed.storyBible,
             memoryStore ?? createEmptyMemoryStore(),
             this.routerClient,
+            parsed.previousSceneEnding,
+            this.modelAliasOverride,
           );
           driftReport = normalizeAddressDriftSeverity(driftReport);
         }
@@ -1167,6 +1151,7 @@ export class StoryOrchestrator {
                 parsed.storyBible,
                 parsed.outputLanguage ?? "english",
                 this.routerClient,
+                this.modelAliasOverride,
               );
               memoryStore.chapters = addFactSheet(memoryStore, factSheet).chapters;
             } catch {
@@ -1192,6 +1177,8 @@ export class StoryOrchestrator {
           });
           const repairPrompt = buildChapterRepairPrompt({
             previousDraft: repairedChapter.text,
+            previousSceneEnding: parsed.previousSceneEnding,
+            totalChapters: parsed.chapterPlan.length,
             failures: metrics.failures,
             draftControls,
             chapterPlanItem,
@@ -1243,16 +1230,19 @@ export class StoryOrchestrator {
             parsed.userIntensity,
             addressRegisters,
             phraseReuseIndex,
+            qualityPlan,
           );
 
           // Re-check consistency after repair
-          if (outputLanguage === "vietnamese" || memoryStore) {
+          if (parsed.previousSceneEnding || outputLanguage === "vietnamese" || memoryStore) {
             driftReport = await validateConsistency(
               repairedChapter.text,
               parsed.chapterNumber,
               parsed.storyBible,
               memoryStore ?? createEmptyMemoryStore(),
               this.routerClient,
+              parsed.previousSceneEnding,
+              this.modelAliasOverride,
             );
             driftReport = normalizeAddressDriftSeverity(driftReport);
           }
@@ -1269,6 +1259,7 @@ export class StoryOrchestrator {
                   parsed.storyBible,
                   parsed.outputLanguage ?? "english",
                   this.routerClient,
+                  this.modelAliasOverride,
                 );
                 memoryStore.chapters = addFactSheet(memoryStore, factSheet).chapters;
               } catch {
@@ -1282,6 +1273,14 @@ export class StoryOrchestrator {
           }
         }
 
+        // The address-register check also runs deterministically on the final
+        // prose. The model sometimes calls a permitted pronoun a violation.
+        const unresolvedDrift = driftReport?.violations.find((issue) => issue.severity === "critical" &&
+          issue.type !== "address_register_drift" && issue.excerpt.trim() && repairedChapter.text.includes(issue.excerpt));
+        if (unresolvedDrift) {
+          throw new AppError("MODEL_OUTPUT_INVALID", `Chapter ${parsed.chapterNumber} still contradicts established story facts after repair.`, 502, { chapterNumber: parsed.chapterNumber, violation: unresolvedDrift });
+        }
+
         // Extract facts even if repair failed (so next chapters have context)
         if (memoryStore) {
           try {
@@ -1291,6 +1290,7 @@ export class StoryOrchestrator {
               parsed.storyBible,
               parsed.outputLanguage ?? "english",
               this.routerClient,
+              this.modelAliasOverride,
             );
             memoryStore.chapters = addFactSheet(memoryStore, factSheet).chapters;
           } catch {
@@ -1325,7 +1325,7 @@ export class StoryOrchestrator {
       },
     );
 
-    return runProgressStage(
+    const finalChapter = await runProgressStage(
       progress,
       4,
       {
@@ -1336,6 +1336,7 @@ export class StoryOrchestrator {
       async () => {
         if (!draftedChapter.repaired) {
           return this.maybeTightenChapter(draftedChapter.chapter, {
+            qualityPlan,
             draftControls,
             outputLanguage: parsed.outputLanguage ?? "english",
             models: context.models,
@@ -1354,6 +1355,7 @@ export class StoryOrchestrator {
           parsed.userIntensity,
           collectAddressRegistersFromBible(parsed.storyBible),
           phraseReuseIndex,
+          qualityPlan,
         );
         if (needsChapterRetry(finalMetrics) && (!hasOnlySoftChapterQualityFailures(finalMetrics) || !isWithinSoftFailureBudget(finalMetrics))) {
           throw new AppError(
@@ -1369,6 +1371,7 @@ export class StoryOrchestrator {
         }
 
         return this.maybeTightenChapter(draftedChapter.chapter, {
+          qualityPlan,
           draftControls,
           outputLanguage: parsed.outputLanguage ?? "english",
           models: context.models,
@@ -1380,6 +1383,7 @@ export class StoryOrchestrator {
       },
       `Chương ${parsed.chapterNumber} đã sẵn sàng.`,
     );
+    return { ...finalChapter, summary: summarizeChapter(finalChapter, chapterPlanItem.endingBeat) };
   }
 
 
@@ -1419,6 +1423,7 @@ export class StoryOrchestrator {
       "Đã nạp xong ngữ cảnh viết lại.",
     );
 
+    const previousEnding = previousSceneEnding(storyPayload.chapters, parsed.targetChapter);
     const rewrittenChapter = await runProgressStage(
       progress,
       2,
@@ -1432,6 +1437,11 @@ export class StoryOrchestrator {
           storyTitle: storyPayload.title,
           storyBible: storyPayload.storyBible,
           chapterPlanItem: targetChapterPlan,
+          previousSceneEnding: previousEnding,
+          nextChapter: storyPayload.chapterPlan.find((item) => item.chapterNumber === parsed.targetChapter + 1),
+          nextOpening: storyPayload.chapters.find((item) => item.chapterNumber === parsed.targetChapter + 1)?.text,
+          storyGenre: activeStoryGenre(storyPayload.request),
+          totalChapters: storyPayload.chapterPlan.length,
           currentChapter,
           continuityLite: storyPayload.continuityLite,
           instruction: parsed.instruction,
@@ -1463,9 +1473,12 @@ export class StoryOrchestrator {
             contextLabel: `regenerated chapter ${parsed.targetChapter}`,
           },
         );
+        if (repeatsPreviousClosingPassage(chapter.text, previousEnding) || repeatsEnactedEnding(chapter.text, targetChapterPlan.endingBeat)) {
+          throw new AppError("MODEL_OUTPUT_INVALID", `Chapter ${parsed.targetChapter} rewrite repeats a closing passage. The original chapter was kept.`, 502);
+        }
 
         return {
-          chapter,
+          chapter: { ...chapter, summary: summarizeChapter(chapter, targetChapterPlan.endingBeat) },
           modelUsed: regenerateResult.modelUsed,
         };
       },
@@ -1717,6 +1730,7 @@ export class StoryOrchestrator {
   private async maybeTightenChapter(
     chapter: Chapter,
     options: {
+      qualityPlan: { totalChapters: number; endingBeat: string; previousEnding?: string };
       draftControls: DraftControls;
       outputLanguage: OutputLanguage;
       models: PostProcessModels;
@@ -1754,6 +1768,7 @@ export class StoryOrchestrator {
         options.userIntensity,
         undefined,
         options.phraseReuseIndex,
+        options.qualityPlan,
       );
       const metrics = analyzeChapterQuality(
         tightened,
@@ -1763,6 +1778,7 @@ export class StoryOrchestrator {
         options.userIntensity,
         undefined,
         options.phraseReuseIndex,
+        options.qualityPlan,
       );
       if (needsChapterRetry(metrics) && !hasOnlySoftChapterQualityFailures(metrics)) {
         // Cut broke a hard rule (e.g. word count floor) — keep the original.
@@ -1941,12 +1957,19 @@ export class StoryOrchestrator {
           continue;
         }
         const current = chapters[index];
+        const previousEnding = previousSceneEnding(chapters, current.chapterNumber);
+        const qualityPlan = { totalChapters: storyPayload.chapterPlan.length, endingBeat: chapterPlanItem.endingBeat, previousEnding };
 
         try {
           const revisePrompt = buildRegenerateChapterPrompt({
             storyTitle: storyPayload.title,
             storyBible: storyPayload.storyBible,
             chapterPlanItem,
+            previousSceneEnding: previousEnding,
+            nextChapter: storyPayload.chapterPlan.find((item) => item.chapterNumber === current.chapterNumber + 1),
+            nextOpening: chapters.find((item) => item.chapterNumber === current.chapterNumber + 1)?.text,
+            storyGenre: activeStoryGenre(storyPayload.request),
+            totalChapters: storyPayload.chapterPlan.length,
             currentChapter: {
               chapterNumber: current.chapterNumber,
               title: current.title,
@@ -1982,6 +2005,8 @@ export class StoryOrchestrator {
             current.chapterNumber,
             storyPayload.request.storyControls.intensity,
             addressRegisters,
+            undefined,
+            qualityPlan,
           );
           if (needsChapterRetry(metrics) && !hasOnlySoftChapterQualityFailures(metrics)) {
             continue; // keep original — revision broke a hard rule
@@ -1996,12 +2021,14 @@ export class StoryOrchestrator {
             current.chapterNumber,
             storyPayload.request.storyControls.intensity,
             addressRegisters,
+            undefined,
+            qualityPlan,
           );
           if (!isChapterQualityNotWorse(metrics, baselineMetrics)) {
             continue; // keep original — revision did not improve quality
           }
 
-          chapters[index] = candidate;
+          chapters[index] = { ...candidate, summary: summarizeChapter(candidate, chapterPlanItem.endingBeat) };
           revised.push(current.chapterNumber);
         } catch {
           // keep original chapter on any failure

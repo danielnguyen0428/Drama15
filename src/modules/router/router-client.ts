@@ -86,6 +86,7 @@ export class RouterClient {
 
     let lastError: unknown;
     for (const model of candidateModels) {
+      let retryAfterTruncation = false;
       for (let attempt = 0; attempt <= env.routerMaxRetries; attempt += 1) {
         try {
           const raw = await this.createCompletion({
@@ -97,7 +98,9 @@ export class RouterClient {
               },
               {
                 role: "user",
-                content: params.userPrompt,
+                content: retryAfterTruncation
+                  ? params.userPrompt + "\n\nThe previous response reached the output limit. Start a fresh, shorter JSON object. Keep every required field, list item and story outcome. Cut repeated narration, explanations and padding. End the scene as soon as the planned change happens, then close the JSON."
+                  : params.userPrompt,
               },
             ],
             temperature: params.temperature ?? 0.7,
@@ -112,6 +115,10 @@ export class RouterClient {
           lastError = error;
           if (isModelUnavailableError(error)) {
             break;
+          }
+          if (error instanceof TruncatedCompletionError) {
+            if (retryAfterTruncation) break;
+            retryAfterTruncation = true;
           }
 
           if (attempt === env.routerMaxRetries) {
@@ -252,7 +259,7 @@ export class RouterClient {
       }
     }
 
-    const choice = extractCompletionContent(response);
+    const choice = extractCompletionContent(response, params.jsonResponseFormat !== false);
     if (!choice) {
       throw new AppError("MODEL_OUTPUT_INVALID", "Router response was missing message content.", 502, {
         response,
@@ -417,6 +424,15 @@ export class RouterClient {
   }
 }
 
+class TruncatedCompletionError extends AppError {}
+
+function assertCompletionWasNotTruncated(response: unknown) {
+  const choice = (response as { choices?: { finish_reason?: string }[] } | null)?.choices?.[0];
+  if (choice?.finish_reason === "length") {
+    throw new TruncatedCompletionError("MODEL_OUTPUT_INVALID", "Provider stopped at the output token limit; the incomplete response cannot be used.", 502);
+  }
+}
+
 function extractChoiceContent(response: unknown) {
   if (!response || typeof response !== "object" || !("choices" in response) || !Array.isArray(response.choices)) {
     return null;
@@ -456,13 +472,15 @@ function extractChoiceContent(response: unknown) {
   return null;
 }
 
-function extractCompletionContent(rawResponse: string) {
+function extractCompletionContent(rawResponse: string, requireComplete: boolean) {
   if (!rawResponse.trim()) {
     return null;
   }
 
   if (!isServerSentEventPayload(rawResponse)) {
-    return extractChoiceContent(JSON.parse(rawResponse));
+    const parsed = JSON.parse(rawResponse);
+    if (requireComplete) assertCompletionWasNotTruncated(parsed);
+    return extractChoiceContent(parsed);
   }
 
   let content = "";
@@ -472,6 +490,7 @@ function extractCompletionContent(rawResponse: string) {
     }
 
     const parsed = JSON.parse(eventData) as unknown;
+    if (requireComplete) assertCompletionWasNotTruncated(parsed);
     const chunkContent = extractChoiceContent(parsed) ?? extractChoiceDeltaContent(parsed);
     if (chunkContent) {
       content += chunkContent;

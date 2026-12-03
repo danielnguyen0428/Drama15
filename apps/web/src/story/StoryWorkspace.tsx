@@ -160,6 +160,7 @@ export function StoryWorkspace(): JSX.Element {
   const [savedStories, setSavedStories] = useState<SavedStory[]>([]);
   const [storyListBusy, setStoryListBusy] = useState(false);
   const streamRef = useRef<EventSource | null>(null);
+  const viewVersion = useRef(0);
   const storyPanelRef = useRef<HTMLElement | null>(null);
   const [storyPanelFocused, setStoryPanelFocused] = useState(false);
   const [showAnnouncement, setShowAnnouncement] = useState(true);
@@ -225,6 +226,7 @@ export function StoryWorkspace(): JSX.Element {
     })();
     return () => {
       cancelled = true;
+      viewVersion.current++;
       streamRef.current?.close();
     };
   }, []);
@@ -283,7 +285,7 @@ export function StoryWorkspace(): JSX.Element {
   }
 
   async function signOut() {
-    streamRef.current?.close();
+    beginStoryView();
     await supabase?.auth.signOut();
   }
 
@@ -353,12 +355,19 @@ export function StoryWorkspace(): JSX.Element {
     }
   }
 
+  function beginStoryView() {
+    streamRef.current?.close();
+    streamRef.current = null;
+    typewriter.reset();
+    setRewriteBusy(false);
+    return ++viewVersion.current;
+  }
+
   async function createStory() {
     if (!requireLogin()) return;
 
     focusStoryPanel();
-    streamRef.current?.close();
-    typewriter.reset();
+    const view = beginStoryView();
     setPhase('creating');
     setError(null);
     setProgress(0);
@@ -372,23 +381,28 @@ export function StoryWorkspace(): JSX.Element {
       const response = await httpFetch('/stories', postJson(config));
       if (!response.ok) throw new Error(await readError(response));
       const data = (await response.json()) as { storyId: string };
+      if (view !== viewVersion.current) return;
       setStoryId(data.storyId);
       await loadSavedStories();
-      await connectStream(data.storyId);
+      await connectStream(data.storyId, view);
     } catch (err) {
-      fail(err, t('error.create'));
+      if (view === viewVersion.current) fail(err, t('error.create'));
     }
   }
 
-  async function connectStream(id: string) {
+  async function connectStream(id: string, view: number) {
     const token = await getAccessToken();
+    if (view !== viewVersion.current) return;
     const tokenQuery = token ? `?access_token=${encodeURIComponent(token)}` : '';
     const source = new EventSource(`${API_BASE}/stories/${encodeURIComponent(id)}/stream${tokenQuery}`);
     streamRef.current = source;
     setPhase('streaming');
-    source.onmessage = (event) => handleStreamEvent(JSON.parse(event.data) as StreamEvent);
+    source.onmessage = (event) => {
+      if (view === viewVersion.current && source === streamRef.current) handleStreamEvent(JSON.parse(event.data) as StreamEvent);
+    };
     source.onerror = () => {
       source.close();
+      if (view !== viewVersion.current || source !== streamRef.current) return;
       setError(t('error.stream_disconnect'));
       setPhase('failed');
       void loadSavedStories();
@@ -408,7 +422,7 @@ export function StoryWorkspace(): JSX.Element {
     // so progress never shows a 17-chapter story stuck at ~88% or a 15-chapter
     // story that never reaches 100%.
     const totalChapters = resolveTotalChapters(story.storyPayload?.chapterPlan.length ?? story.chapterCount);
-    const completed = story.status === 'completed' || chapterCount >= totalChapters;
+    const completed = story.status === 'completed';
 
     setStoryId(story.id);
     setStoryTitle(story.storyPayload?.title || story.title);
@@ -478,33 +492,37 @@ export function StoryWorkspace(): JSX.Element {
 
   async function openStory(id: string) {
     if (!requireLogin()) return;
+    const view = beginStoryView();
     try {
-      applyStoryDetail(await fetchStory(id));
+      const story = await fetchStory(id);
+      if (view === viewVersion.current) applyStoryDetail(story);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('error.open'));
+      if (view === viewVersion.current) setError(err instanceof Error ? err.message : t('error.open'));
     }
   }
 
   async function resumeStory(id: string) {
     if (!requireLogin()) return;
-    streamRef.current?.close();
+    const view = beginStoryView();
     focusStoryPanel();
     setError(null);
     setPhase('creating');
     setProgressLabel(t('progress.resuming'));
     try {
       const story = await fetchStory(id);
+      if (view !== viewVersion.current) return;
       applyStoryDetail(story, t('progress.resumed'));
       typewriter.prime(existingRevealKeys(story));
       const response = await httpFetch(`/stories/${encodeURIComponent(id)}/resume`, { method: 'POST' });
       if (!response.ok) throw new Error(await readError(response));
       const data = (await response.json()) as { storyId?: string };
       const nextStoryId = data.storyId || id;
+      if (view !== viewVersion.current) return;
       setStoryId(nextStoryId);
       await loadSavedStories();
-      await connectStream(nextStoryId);
+      await connectStream(nextStoryId, view);
     } catch (err) {
-      fail(err, t('error.resume'));
+      if (view === viewVersion.current) fail(err, t('error.resume'));
     }
   }
 
@@ -541,6 +559,7 @@ export function StoryWorkspace(): JSX.Element {
   async function rewriteChapter() {
     if (!storyId || !activeChapterData || !rewriteInstruction.trim()) return;
     if (!requireLogin()) return;
+    const view = viewVersion.current;
     setRewriteBusy(true);
     setError(null);
     try {
@@ -551,6 +570,7 @@ export function StoryWorkspace(): JSX.Element {
       }));
       if (!response.ok) throw new Error(await readError(response));
       const data = (await response.json()) as { chapter: Chapter; storyPayload?: StoryPayload; relationshipGraph?: unknown };
+      if (view !== viewVersion.current) return;
       setResult((current) => ({
         ...current,
         chapters: upsertChapter(current.chapters, data.chapter),
@@ -559,9 +579,9 @@ export function StoryWorkspace(): JSX.Element {
       setRewriteInstruction('');
       await loadSavedStories();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('error.rewrite'));
+      if (view === viewVersion.current) setError(err instanceof Error ? err.message : t('error.rewrite'));
     } finally {
-      setRewriteBusy(false);
+      if (view === viewVersion.current) setRewriteBusy(false);
     }
   }
 

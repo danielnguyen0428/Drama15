@@ -266,3 +266,43 @@ export function buildExplanatoryCodaRepairInstructions(report: ExplanatoryCodaRe
 
   return lines.join("\n");
 }
+
+// Exact outline wording alone is harmless. Ask for a rewrite only when the
+// closing line also repeats a substantial phrase already played in the scene.
+export function repeatsEnactedEnding(text: string, endingBeat?: string): boolean {
+  if (!endingBeat) return false;
+  const words = (value: string) => value.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const beat = words(endingBeat);
+  if (beat.length < 6 || beat.length > 100) return false;
+  const ending = " " + beat.join(" ");
+  const tail = " " + words(text.slice(-2400)).join(" ");
+  if (!tail.endsWith(ending)) return false;
+  const enacted = tail.slice(0, -ending.length) + " ";
+  return beat.some((_, i) => i + 6 <= beat.length && enacted.includes(" " + beat.slice(i, i + 6).join(" ") + " "));
+}
+
+// Returning to an image or repeating one line of dialogue can be intentional.
+// Compare runs of whole narrative sentences at the ends of adjacent chapters.
+export function repeatsPreviousClosingPassage(text: string, previousEnding?: string): boolean {
+  if (!previousEnding) return false;
+  function closingSentences(body: string) {
+    // Split before clipping to avoid comparing a partial sentence as a whole one.
+    return body.trim().split(/(?<=[.!?…。！？])\s+|\n+/u).slice(-12).map(sentence =>
+      /["“”«»「」『』]/u.test(sentence) || /^\s*[—–-]/u.test(sentence)
+        ? ""
+        : (sentence.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" "),
+    );
+  }
+  const previous = closingSentences(previousEnding);
+  const current = closingSentences(text);
+  for (let i = 0; i < previous.length; i++) {
+    for (let j = 0; j < current.length; j++) {
+      let words = 0;
+      for (let k = 0; previous[i + k] && previous[i + k] === current[j + k]; k++) {
+        words += previous[i + k].split(" ").length;
+        if (k >= 1 && words >= 24) return true;
+      }
+    }
+  }
+  return false;
+}

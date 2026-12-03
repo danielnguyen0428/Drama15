@@ -8,6 +8,7 @@ import {
   clampChapterCount,
   resolveComplexityChapterCount,
   resolveKeyChapters,
+  renderDrama15ArchitectureOverview,
 } from '../../../src/modules/prompts/drama15-chapter-architecture.js';
 
 test('total 15 returns the canonical array by reference (zero regression)', () => {
@@ -50,13 +51,14 @@ test('extra chapters preserve the pre-rise beats and only shift climax/resolutio
   // Climax + resolution slide down by the +2 delta.
   assert.equal(keys.publicReveal, 16);
   assert.equal(keys.resolution, 17);
+  assert.match(renderDrama15ArchitectureOverview(17), /climax ch15-16, short resolution ch17/);
 
   // The chapters at those positions carry the right authored functions.
   assert.equal(built[2].functionName, 'threat_surface_and_foreshadow');
   assert.equal(built[6].functionName, 'betrayal_reveal_foreshadow_activation');
   assert.equal(built[8].functionName, 'no_rescue_nadir');
   assert.equal(built[9].functionName, 'internal_pivot_private_choice');
-  assert.equal(built[keys.publicReveal - 1].functionName, 'public_trap_confrontation');
+  assert.equal(built[keys.publicReveal - 1].functionName, 'genre_climax');
   assert.equal(built[keys.resolution - 1].functionName, 'climax_aftershock_new_equilibrium');
 });
 

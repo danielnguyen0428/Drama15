@@ -35,8 +35,8 @@ class QuotaController extends StateNotifier<QuotaState> {
   QuotaController() : super(const QuotaState());
 
   /// Cập nhật `Story_Quota` (Req 7.1, 7.5).
-  void applyStoryQuota(QuotaSnapshot quota) {
-    state = state.copyWith(storyQuota: quota);
+  void applyStoryQuota(QuotaSnapshot? quota) {
+    state = QuotaState(storyQuota: quota, suggestionQuota: state.suggestionQuota);
   }
 
   /// Cập nhật `Setup_Suggestion_Quota` (Req 7.2, 4.3).

@@ -11,6 +11,7 @@
 export interface PhraseReuseIndex {
   trigramOccurrences: Map<string, Set<number>>;
   indexedChapters: Set<number>;
+  normalizedChapters: Map<number, string>;
 }
 
 export interface PhraseReuseReport {
@@ -69,6 +70,7 @@ export function createPhraseReuseIndex(): PhraseReuseIndex {
   return {
     trigramOccurrences: new Map(),
     indexedChapters: new Set(),
+    normalizedChapters: new Map(),
   };
 }
 
@@ -77,6 +79,7 @@ export function indexChapter(idx: PhraseReuseIndex, chapterNumber: number, text:
   idx.indexedChapters.add(chapterNumber);
 
   const tokens = tokenize(text);
+  idx.normalizedChapters.set(chapterNumber, tokens.join(" "));
   const trigrams = extractTrigrams(tokens);
 
   for (const trigram of trigrams) {

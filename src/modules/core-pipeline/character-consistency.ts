@@ -17,6 +17,7 @@ import { AUXILIARY_ANALYSIS_MODEL } from "./character-fact-extractor";
 export const TEMPERATURE_VALIDATION = 0.1;
 
 export type ViolationType =
+  | "scene_state_reset"
   | "name_misspelling"
   | "personality_contradiction"
   | "relationship_violation"
@@ -43,12 +44,13 @@ export interface DriftReport {
 
 // ─── Prompt Builders ─────────────────────────────────────────────────────────
 
-export function buildValidationSystemPrompt(): string {
+export function buildValidationSystemPrompt(hasPreviousEnding = false): string {
   return [
     "You are a Character Consistency Validator for serialized fiction.",
     "Compare the new chapter against the Story Bible and Character Memory Store to detect inconsistencies.",
     "",
     "Check these categories:",
+    ...(hasPreviousEnding ? ["First check scene_state_reset: compare the last on-page state in the previous chapter with the new chapter. Report a replay of an already completed event before judging character voice. Use lowercase type scene_state_reset, severity critical, and one verbatim excerpt from each chapter."] : []),
     "1. NAME CONSISTENCY: Misspellings, variations, or name changes.",
     "2. PERSONALITY: Contradictions of established traits (strengths, wounds, blind spots).",
     "3. RELATIONSHIP LOGIC: Interactions contradicting established relationships.",
@@ -63,6 +65,7 @@ export function buildValidationSystemPrompt(): string {
     "- speech_idiolect violations are ALWAYS classified as WARNING.",
     "- address_register_drift violations are ALWAYS classified as CRITICAL when output is Vietnamese.",
     "",
+    "Use critical or warning for severity. Use the type names name_misspelling, personality_contradiction, relationship_violation, social_position_drift, emotional_discontinuity, speech_idiolect or address_register_drift for character issues.",
     "Return JSON: { \"violations\": [{ \"type\", \"severity\", \"excerpt\", \"contradictedFact\", \"characterName\" }] }",
     "If no violations: { \"violations\": [] }",
     "Return ONLY valid JSON, no markdown, no explanation.",
@@ -74,6 +77,7 @@ export function buildValidationUserPrompt(opts: {
   chapterNumber: number;
   storyBible: StoryBible;
   memoryStoreContext: string;
+  previousEnding?: string;
 }): string {
   const sections: string[] = [
     `=== CHAPTER ${opts.chapterNumber} (TO VALIDATE) ===`,
@@ -84,6 +88,13 @@ export function buildValidationUserPrompt(opts: {
     JSON.stringify(opts.storyBible, null, 2),
     "=== END STORY BIBLE ===",
   ];
+
+  if (opts.previousEnding) {
+    sections.push(
+      "=== PREVIOUS CHAPTER'S ACTUAL ENDING ===", opts.previousEnding,
+      "Flag scene_state_reset only for an explicit incompatible state or replay of a completed event (e.g. someone already left in custody but is arrested again as if still free). Allow a signposted move, flashback, retelling, or a new consequence. A missing transition alone is insufficient. Copy exact words from the previous ending into contradictedFact and exact words from the new chapter into excerpt. Use critical severity.",
+    );
+  }
 
   if (opts.memoryStoreContext.length > 0) {
     sections.push(
@@ -152,28 +163,36 @@ export async function validateConsistency(
   storyBible: StoryBible,
   memoryStore: CharacterMemoryStore,
   routerClient: RouterClient,
+  previousEnding?: string,
+  model = AUXILIARY_ANALYSIS_MODEL,
 ): Promise<DriftReport> {
   const { memoryStoreToPromptContext } = await import("./character-memory-store");
 
-  const systemPrompt = buildValidationSystemPrompt();
+  const systemPrompt = buildValidationSystemPrompt(Boolean(previousEnding));
   const memoryContext = memoryStoreToPromptContext(memoryStore);
   const userPrompt = buildValidationUserPrompt({
     chapterText,
     chapterNumber,
     storyBible,
     memoryStoreContext: memoryContext,
+    previousEnding,
   });
 
   try {
     const result = await routerClient.generateJson<unknown>({
-      model: AUXILIARY_ANALYSIS_MODEL,
+      model,
       systemPrompt,
       userPrompt,
       temperature: TEMPERATURE_VALIDATION,
       timeoutMs: 30_000,
     });
 
-    return parseDriftReport(result.data, chapterNumber);
+    const report = parseDriftReport(result.data, chapterNumber);
+    // A model paraphrase or an invented quote cannot block a manuscript.
+    report.violations = report.violations.filter((v) => v.type !== "scene_state_reset" ||
+      (v.contradictedFact.trim().length >= 8 && previousEnding?.includes(v.contradictedFact) &&
+        v.excerpt.trim().length >= 8 && chapterText.includes(v.excerpt)));
+    return report;
   } catch {
     // Fail-open: return empty report so pipeline continues
     return createEmptyDriftReport(chapterNumber);
@@ -197,6 +216,7 @@ export function parseDriftReport(raw: unknown, chapterNumber: number): DriftRepo
     }
 
     const validTypes: ViolationType[] = [
+      "scene_state_reset",
       "name_misspelling",
       "personality_contradiction",
       "relationship_violation",
@@ -222,16 +242,18 @@ export function parseDriftReport(raw: unknown, chapterNumber: number): DriftRepo
         typeof v.characterName !== "string"
       ) continue;
 
+      const type = v.type.trim().toLowerCase() as ViolationType;
+      const severity = v.severity.trim().toLowerCase() as ViolationSeverity;
       if (
-        !validTypes.includes(v.type as ViolationType) ||
-        !validSeverities.includes(v.severity as ViolationSeverity)
+        !validTypes.includes(type) ||
+        !validSeverities.includes(severity)
       ) continue;
 
       violations.push({
-        type: v.type as ViolationType,
-        severity: v.severity as ViolationSeverity,
-        excerpt: v.excerpt,
-        contradictedFact: v.contradictedFact,
+        type,
+        severity,
+        excerpt: v.excerpt.trim(),
+        contradictedFact: v.contradictedFact.trim(),
         characterName: v.characterName,
       });
     }

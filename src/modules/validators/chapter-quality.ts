@@ -11,11 +11,12 @@ import { detectAiTells, type AiTellReport } from "../core-pipeline/validators/ai
 import { analyzeSentenceVariance, type SentenceVarianceMetrics } from "../core-pipeline/validators/sentence-variance";
 import { analyzeVietnameseAiVoice, type VietnameseAiVoiceReport } from "../core-pipeline/validators/vietnamese-ai-voice";
 import { detectStructuralSlop, type StructuralSlopReport } from "../core-pipeline/validators/structural-slop";
-import { detectExplanatoryCoda, type ExplanatoryCodaReport } from "../core-pipeline/validators/explanatory-coda";
+import { detectExplanatoryCoda, repeatsEnactedEnding, repeatsPreviousClosingPassage, type ExplanatoryCodaReport } from "../core-pipeline/validators/explanatory-coda";
 import { detectIntensityCompliance, type IntensityComplianceReport } from "../core-pipeline/validators/intensity-compliance";
 import {
   createPhraseReuseIndex,
   scoreCandidate,
+  tokenize,
   indexChapter,
   type PhraseReuseIndex,
   type PhraseReuseReport,
@@ -56,6 +57,7 @@ const STRUCTURAL_SLOP_FAILURE = "structural slop patterns exceed acceptable thre
 const EXPLANATORY_CODA_FAILURE = "explanatory-coda restatements exceed acceptable threshold";
 const INTENSITY_COMPLIANCE_FAILURE = "sentence rhythm does not match the requested intensity";
 const VIETNAMESE_AI_VOICE_FAILURE = "vietnamese AI-voice patterns exceed threshold";
+const OUTLINE_ECHO_FAILURE = "ending repeats the outline after the same action or words were already shown; keep new facts and end on the scene";
 const SOFT_CHAPTER_QUALITY_FAILURES = new Set([
   DIALOGUE_RATIO_FAILURE,
   HOOK_DENSITY_FAILURE,
@@ -97,6 +99,7 @@ export function analyzeChapterQuality(
   userIntensity?: number,
   addressRegisters?: AddressRegisterMap,
   phraseReuseIndex?: PhraseReuseIndex,
+  plan?: { totalChapters: number; endingBeat: string; previousEnding?: string },
 ): ChapterQualityMetrics {
   const wordCount = countWordLikeUnits(text, outputLanguage);
   const paragraphs = text.split(/\n\s*\n/).filter((value) => value.trim().length > 0);
@@ -141,14 +144,14 @@ export function analyzeChapterQuality(
 
   const scaling = buildUserDraftScaling(controls, userIntensity);
   const effectiveTargets = chapterNumber !== undefined
-    ? resolveEffectiveChapterDraftTargets(chapterNumber, scaling)
+    ? resolveEffectiveChapterDraftTargets(chapterNumber, scaling, plan?.totalChapters)
     : {
         intensity: userIntensity ?? scaling.userIntensity ?? 0.84,
         dialogueRatio: controls.dialogueRatio,
         hookDensity: controls.hookDensity,
         hookType: "tension" as const,
       };
-  const hookDensity = analyzeHookDensity(text, effectiveTargets.hookDensity);
+  const hookDensity = analyzeHookDensity(text, effectiveTargets.hookDensity, chapterNumber, plan?.totalChapters);
   const addressRegister = analyzeAddressRegister(text, addressRegisters ?? {}, outputLanguage);
 
   // Intensity compliance: high requested intensity implies short-sentence,
@@ -197,6 +200,13 @@ export function analyzeChapterQuality(
     metrics.failures.push(STRUCTURAL_SLOP_FAILURE);
   }
 
+  if (repeatsEnactedEnding(text, plan?.endingBeat)) {
+    metrics.failures.push(OUTLINE_ECHO_FAILURE);
+  }
+  if (repeatsPreviousClosingPassage(text, plan?.previousEnding)) {
+    metrics.failures.push("the closing passage copies consecutive sentences from the previous chapter's ending; cut the repeated passage and close on this chapter's new action");
+  }
+
   if (explanatoryCoda.needsRepair) {
     metrics.failures.push(EXPLANATORY_CODA_FAILURE);
   }
@@ -211,6 +221,15 @@ export function analyzeChapterQuality(
 
   if (phraseReuse.needsRepair) {
     metrics.failures.push(PHRASE_REUSE_FAILURE);
+  }
+  if (plan && phraseReuseIndex?.normalizedChapters?.size) {
+    const body = tokenize(text).join(" ");
+    for (const [number, previousBody] of phraseReuseIndex.normalizedChapters) {
+      if (number !== chapterNumber && body && body === previousBody) {
+        metrics.failures.push(`the entire manuscript text duplicates chapter ${number}; write the new planned scene`);
+        break;
+      }
+    }
   }
 
   if (addressRegister.needsRepair) {

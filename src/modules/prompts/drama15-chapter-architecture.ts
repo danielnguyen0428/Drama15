@@ -119,13 +119,13 @@ export function resolveKeyChapters(total: number = DRAMA15_FIXED_CHAPTER_COUNT):
 
 export const DRAMA15_INVARIANT_RULES = [
   "No direct cloning from outside novels: borrow only commercial setup patterns, premise energy, social pressure, and pacing logic; all names, scenes, twists, evidence, and outcomes must be original.",
-  "FictionMe-style niche pressure: every story should lean into fast hooks, high-status romance tension, betrayal, public humiliation, hidden power, second-chance pressure, and a heroine-led reversal appropriate to its niche.",
+  "Use fast hooks and pressure specific to the requested genre; the protagonist earns the decisive change.",
   `No deus ex machina: the nadir (chapter ${K.nadir}) and the pivot (chapter ${K.pivot}) cannot be rescued by an outside character, sudden money, secret inheritance, or lucky coincidence.`,
   `Foreshadow must activate: chapter ${K.foreshadowPlant} plants one concrete detail that chapter ${K.foreshadowActivate} reuses with a new meaning.`,
-  `Chapter ${K.resolution} is a short climax-and-aftershock resolution with a hard cap near 2,000 words.`,
+  "The last chapter is a short aftershock with a hard cap near 2,000 words.",
   `No three consecutive high-intensity chapters. Chapter ${K.pivot} acts as the pressure-release/internal-pivot chapter.`,
-  `Protagonist agency: chapters ${K.pivot}, ${K.pivot + 1}, through ${K.resolution} must prove the heroine stands up through her own action.`,
-  "Sustained mid-arc: across 15 chapters the escalation, break, and rise arcs must keep introducing fresh pressure and new information so the middle never stalls or repeats a beat.",
+  `Protagonist agency: from chapter ${K.pivot} through the ending the heroine stands up through her own action.`,
+  "The escalation, break, and rise arcs must keep introducing fresh pressure and information so the middle never repeats a beat.",
 ];
 
 export const DRAMA15_CHAPTER_ARCHITECTURE: ChapterArchitecture[] = [
@@ -430,7 +430,7 @@ export const DRAMA15_CHAPTER_ARCHITECTURE: ChapterArchitecture[] = [
       "the heroine secures one ally, witness, document, or access she could not reach before",
       "the leverage from chapter 11 is tested and tightened, not just stored",
       "the antagonist makes a confident move that will become their exposure",
-      "raise the risk of the heroine's plan so the public confrontation feels earned",
+      "raise the risk of the heroine's plan so the decisive choice feels earned",
     ],
     forbiddenElements: [
       "the plan succeeding without resistance",
@@ -438,52 +438,52 @@ export const DRAMA15_CHAPTER_ARCHITECTURE: ChapterArchitecture[] = [
       "the ally taking over the heroine's agency",
     ],
     craftInstructions: [
-      "Keep the rise cumulative: every gain should cost something and narrow the path to one decisive room.",
-      "End pointing toward the public arena where the reveal will land.",
+      "Keep the rise cumulative: every gain should cost something and narrow the path to the decisive choice.",
+      "End with a concrete obstacle that changes what the protagonist must do.",
     ],
     summaryMemoryTags: ["ALLIANCE_SECURED", "LEVERAGE_TIGHTENED"],
   },
   {
     chapterNumber: 13,
     arc: "climax",
-    functionName: "pre_climax_public_setback",
+    functionName: "pre_climax_setback",
     wordCountTarget: 2700,
     wordCountRange: [2600, 2900],
     intensity: 0.86,
     dialogueRatio: 0.6,
     hookType: "tension",
     mandatoryElements: [
-      "the heroine's plan meets a real, public setback that looks like defeat",
-      "the antagonist appears to win in front of witnesses",
+      "the heroine's plan meets a costly setback that looks like defeat",
+      "the opposing force appears to win on terms the protagonist cares about",
       "the heroine holds one piece of leverage back instead of spending it early",
       "end on the threshold of the decisive confrontation",
     ],
     forbiddenElements: [
-      "the public reveal happening here",
+      "spending the following chapter’s decisive action here",
       "the setback being a cheap fake-out with no cost",
       "the heroine losing agency to despair",
     ],
     craftInstructions: [
       "This is the last pressure spike before the reveal; the apparent loss must be plausible and costly.",
-      "Withhold the decisive evidence so chapter 14 lands as a designed trap, not a coincidence.",
+      "Preserve one unresolved choice or discovery for the following chapter.",
     ],
     summaryMemoryTags: ["PUBLIC_SETBACK", "LEVERAGE_WITHHELD"],
   },
   {
     chapterNumber: 14,
     arc: "climax",
-    functionName: "public_trap_confrontation",
+    functionName: "genre_climax",
     wordCountTarget: 2800,
     wordCountRange: [2600, 3000],
     intensity: 0.9,
     dialogueRatio: 0.62,
     hookType: "revelation",
     mandatoryElements: [
-      "public confrontation in the niche's highest-pressure room: council, wedding, boardroom, gala, classroom, court, hospital hearing, pack ritual, alien tribunal, or family table",
-      "the heroine times evidence, witness, rule, or confession pressure without screaming",
-      "the antagonist pushes back intelligently",
-      "resolve every pressure thread named in the story bible's pressureThreads list here — not only the one backed by the strongest physical evidence; if any thread (social, emotional, dignity, family) still lacks a concrete on-page resolution beat, deliver it in this chapter",
-      "end with the decisive truth exposed but emotional outcome unfinished",
+      "stage the promised payoff in the place where the protagonist can make a consequential choice",
+      "the protagonist applies something the reader saw earlier and pays a concrete cost",
+      "the obstacle resists the first solution",
+      "close the remaining pressure threads, keeping prior resolutions intact",
+      "show the changed state once and leave room for its aftermath",
     ],
     forbiddenElements: [
       "summary monologue that replaces scene action",
@@ -492,7 +492,7 @@ export const DRAMA15_CHAPTER_ARCHITECTURE: ChapterArchitecture[] = [
     ],
     craftInstructions: [
       "Every dialogue line should carry subtext, threat, status, denial, or leverage.",
-      "Truth should land coldly through evidence and timing, not volume.",
+      "Give the decisive action the time and space it needs in this genre.",
     ],
     summaryMemoryTags: ["PUBLIC_TRAP", "DECISIVE_TRUTH"],
   },
@@ -506,7 +506,7 @@ export const DRAMA15_CHAPTER_ARCHITECTURE: ChapterArchitecture[] = [
     dialogueRatio: 0.4,
     hookType: "irony",
     mandatoryElements: [
-      "resolve the public consequence without opening a new plot thread",
+      "show the consequence of the decisive choice without opening a new plot thread",
       "show the heroine choosing dignity, power, love, departure, or conditional reconciliation on her own terms",
       "close the romantic/status/family/institutional wound with one precise aftershock scene",
       "leave a clean new equilibrium rather than a second climax",
@@ -520,7 +520,7 @@ export const DRAMA15_CHAPTER_ARCHITECTURE: ChapterArchitecture[] = [
       "ending over 2,000 words",
     ],
     craftInstructions: [
-      "The final chapter should feel earned and quieter than the public reveal.",
+      "The final chapter should feel earned and quieter than the climax.",
       "If the ending is romantic, make love conditional on respect; if it is separation, make it emotionally complete rather than punitive noise.",
     ],
     summaryMemoryTags: ["NEW_EQUILIBRIUM", "DIGNITY_ENDING"],
@@ -542,7 +542,7 @@ const RISE_SUSTAIN_TEMPLATE: Omit<ChapterArchitecture, "chapterNumber" | "summar
   hookType: "tension",
   mandatoryElements: [
     "add one fresh piece of leverage, evidence, ally, or information the heroine did not have before",
-    "raise the cost or risk of the heroine's plan so the coming public confrontation feels earned",
+    "raise the cost or risk of the heroine's plan so the coming climax feels earned",
     "the antagonist makes a confident move that will later become part of their exposure",
     "keep the heroine's agency visible through a concrete choice, not a plan speech",
   ],
@@ -553,8 +553,8 @@ const RISE_SUSTAIN_TEMPLATE: Omit<ChapterArchitecture, "chapterNumber" | "summar
     "a new unrelated subplot that delays the climax",
   ],
   craftInstructions: [
-    "This is an added rise/breathing chapter before the climax: it must add new information and tighten the path to one decisive room, never stall or recap.",
-    "Keep the rise cumulative and strategic; every gain should cost something and narrow the path to the public confrontation.",
+    "This is an added rise/breathing chapter before the climax: it must add new information and tighten the path to the decisive choice, never stall or recap.",
+    "Keep the rise cumulative and strategic; every gain should cost something and narrow the path to the climax.",
   ],
 };
 
@@ -599,7 +599,7 @@ const ARC_PROSE_PROFILES: Record<string, string> = {
   break: "bare, consequence-heavy prose with short lines and minimal explanation",
   pivot: "quiet, precise interior clarity translated into one concrete action",
   rise: "cooler, more strategic prose where the heroine speaks less and chooses more",
-  climax: "high-dialogue confrontation, exact evidence timing, no screaming summary monologue",
+  climax: "specific action and resistance, with the cost of the choice visible",
   resolution: "short aftershock prose; every sentence carries choice, consequence, or release",
 };
 
@@ -615,10 +615,10 @@ const PROMPT_TEMPLATE_STYLE_LOCKS: Record<number, string> = {
   9: `chapter ${K.nadir} is the no-rescue nadir; survival is allowed, victory is not.`,
   10: `chapter ${K.pivot} is the quiet pivot; the heroine makes a private irreversible choice and recovers one usable truth or tool.`,
   11: "chapter 11 builds the countermove through concrete evidence gathering and visible cost, not plan explanation.",
-  12: "chapter 12 secures an ally or leverage and tightens the plan toward one decisive public room.",
-  13: "chapter 13 is the pre-climax public setback; the antagonist seems to win while the heroine withholds her decisive leverage.",
-  14: `chapter ${K.publicReveal} is the public trap; evidence, timing, and rules expose the decisive truth while emotional outcome stays unfinished.`,
-  15: `chapter ${K.resolution} is a short aftershock under 2,000 words; no new plot thread, no second climax, and agency stays with the heroine.`,
+  12: "chapter 12 secures an ally or leverage and tightens the plan toward the decisive choice.",
+  13: "set up a costly setback and leave the decisive action for the next chapter.",
+  14: `pay off the genre promise through the protagonist’s action; reserve the consequences for the final chapter.`,
+  15: `the final chapter is a short aftershock under 2,000 words; no new plot thread, no second climax, and agency stays with the heroine.`,
 };
 
 export function renderIntensityInstruction(intensity: number) {
@@ -692,12 +692,15 @@ export function getDrama15ChapterOperationalWordCountRange(
   return architecture.wordCountRange;
 }
 
-export function renderDrama15ArchitectureOverview() {
+export function renderDrama15ArchitectureOverview(totalChapters = DRAMA15_FIXED_CHAPTER_COUNT) {
+  const keys = resolveKeyChapters(totalChapters);
+  const extraChapters = keys.resolution - DRAMA15_FIXED_CHAPTER_COUNT;
+  const targetWords = DRAMA15_TOTAL_TARGET_WORDS + extraChapters * RISE_SUSTAIN_TEMPLATE.wordCountTarget;
   return [
-    `Total architecture: ${DRAMA15_FIXED_CHAPTER_COUNT} chapters, about ${DRAMA15_TOTAL_TARGET_WORDS.toLocaleString("en-US")} words overall.`,
-    "Seven arcs: setup ch1-3, escalation ch4-6, break ch7-9, pivot ch10, rise ch11-12, public climax ch13-14, short resolution ch15.",
-    `Critical locks: ch${K.foreshadowPlant} plants a concrete foreshadow detail; ch${K.foreshadowActivate} activates it; ch${K.nadir} is maximum loss with no rescue; ch${K.pivot} is earned internal pivot; ch${K.publicReveal} is public reveal; ch${K.resolution} is short new equilibrium.`,
-    "Mid-arc durability: chapters 6, 8, 12, and 13 must keep adding fresh pressure or information so the 15-chapter middle never stalls or repeats.",
+    `Total architecture: ${keys.resolution} chapters, about ${targetWords.toLocaleString("en-US")} words overall.`,
+    `Seven arcs: setup ch1-3, escalation ch4-6, break ch7-9, pivot ch10, rise ch11-${keys.publicReveal - 2}, climax ch${keys.publicReveal - 1}-${keys.publicReveal}, short resolution ch${keys.resolution}.`,
+    `Critical locks: ch${keys.foreshadowPlant} plants a concrete foreshadow detail; ch${keys.foreshadowActivate} activates it; ch${keys.nadir} is maximum loss with no rescue; ch${keys.pivot} is earned internal pivot; ch${keys.publicReveal} pays off the genre promise; ch${keys.resolution} is short new equilibrium.`,
+    "Mid-arc durability: chapters 6, 8, 12, and 13 each add fresh pressure or information.",
     "Market inspiration policy: study FictionMe-style niche setup, pacing, stakes, and reader promises; never copy names, chapter events, scene sequence, proprietary twists, or exact plot.",
     `Invariant rules: ${DRAMA15_INVARIANT_RULES.join(" ")}`,
   ].join("\n");
@@ -716,6 +719,9 @@ function resolveTemplateStyleLock(
   }
 
   const keys = resolveKeyChapters(totalChapters);
+  if (architecture.chapterNumber === keys.publicReveal - 1) {
+    return PROMPT_TEMPLATE_STYLE_LOCKS[K.publicReveal - 1];
+  }
   if (architecture.chapterNumber === keys.publicReveal) {
     return PROMPT_TEMPLATE_STYLE_LOCKS[K.publicReveal];
   }
@@ -726,7 +732,7 @@ function resolveTemplateStyleLock(
     return PROMPT_TEMPLATE_STYLE_LOCKS[architecture.chapterNumber];
   }
   // Inserted rise chapter (or any shifted chapter without an authored lock).
-  return `chapter ${architecture.chapterNumber} sustains the rise: add fresh leverage or information and tighten the path to the public confrontation without resolving the conflict or recapping the previous chapter.`;
+  return `chapter ${architecture.chapterNumber} sustains the rise: add fresh leverage or information and tighten the path to the climax without resolving the conflict or recapping the previous chapter.`;
 }
 
 export function renderChapterArchitectureForPrompt(

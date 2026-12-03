@@ -10,6 +10,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:drama15_mobile/config/app_config.dart';
 import 'package:drama15_mobile/controllers/auth_controller.dart';
+import 'package:drama15_mobile/controllers/generation_controller.dart';
 import 'package:drama15_mobile/controllers/offline_controller.dart';
 import 'package:drama15_mobile/controllers/quota_controller.dart';
 import 'package:drama15_mobile/models/offline_download.dart';
@@ -21,6 +22,7 @@ import 'package:drama15_mobile/models/account.dart';
 import 'package:drama15_mobile/i18n/app_strings.dart';
 import 'package:drama15_mobile/services/api_client.dart';
 import 'package:drama15_mobile/services/local_story_store.dart';
+import 'package:drama15_mobile/services/sse_client.dart';
 import 'package:drama15_mobile/services/supabase_auth_service.dart';
 
 const _config = AppConfig(
@@ -73,6 +75,32 @@ StoryRepository _repoWith(MockClient mock, {String? token = 'tok'}) {
 
 void main() {
   group('QuotaController', () {
+    test('API không gửi hạn mức vẫn tạo đúng một truyện và mở luồng của truyện đó', () async {
+      var creates = 0;
+      final calls = <String>[];
+      final repo = _repoWith(MockClient((req) async {
+        creates++;
+        return http.Response('{"storyId":"test-id","status":"queued"}', 201);
+      }));
+      final quota = QuotaController();
+      quota.applyStoryQuota(const QuotaSnapshot(remaining: 0, limit: 5));
+      quota.applyStoryQuota(AccountSnapshot.fromJson({'user': {'email': 'a@b.c'}, 'quota': null}).storyQuota);
+      expect(quota.state.canCreateStory, isTrue);
+      final sse = SseClient(config: _config, clientFactory: () => MockClient((req) async {
+        calls.add(req.url.path);
+        return http.Response('data: {"stage":"chapter","chapter":{"index":1,"title":"Mở đầu","content":"Chương đầu"}}\n\n', 200,
+            headers: {'content-type': 'text/event-stream; charset=utf-8'});
+      }));
+      final controller = GenerationController(repo, sse, _FakeAuth(), quota, getStrings: _viStrings);
+      final firstChapter = controller.stream.firstWhere((s) => s.chapters.isNotEmpty);
+      await controller.createAndStream(const StoryConfig());
+      final firstState = await firstChapter.timeout(const Duration(seconds: 3));
+      expect(creates, 1);
+      expect(calls, ['/stories/test-id/stream']);
+      expect(firstState.chapters.single.index, 1);
+      controller.dispose();
+    });
+
     test('canCreateStory/canSuggest theo remaining', () {
       final c = QuotaController();
       expect(c.state.canCreateStory, isTrue); // chưa có dữ liệu → cho phép

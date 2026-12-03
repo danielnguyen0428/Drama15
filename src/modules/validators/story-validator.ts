@@ -4,6 +4,7 @@ import {
   ChapterPlanItemSchema,
   ChapterSchema,
   ConceptSchema,
+  createChapterSummary,
   DraftControlsSchema,
   FullGenerateRequestInputSchema,
   NormalizedFullGenerateRequestSchema,
@@ -177,7 +178,10 @@ export function validateOutlineGeneration(payload: {
 }
 
 export function validateChapterDraft(rawChapter: unknown, expectedChapterNumber: number): Chapter {
-  const source = asRecord(rawChapter);
+  const raw = asRecord(rawChapter);
+  // Some providers pad JSON keys in otherwise complete chapter rewrites.
+  // Preserve canonical keys when the same response also contains a padded alias.
+  const source = { ...Object.fromEntries(Object.entries(raw).map(([key, value]) => [key.trim(), value])), ...raw };
   const chapter = ChapterSchema.parse({
     chapterNumber: coerceChapterNumber(firstDefined(source.chapterNumber, source.chapter_id, source.id), expectedChapterNumber),
     title: coerceText(source.title, `Chapter ${expectedChapterNumber}`),
@@ -233,8 +237,27 @@ export function validateStoryPayload(payload: unknown): StoryPayload {
   return storyPayload;
 }
 
-export function summarizeChapter(chapter: Chapter) {
-  return chapter.summary;
+export function summarizeChapter(chapter: Chapter, endingBeat?: string) {
+  if (!endingBeat) return chapter.summary;
+  const words = (s: string) => s.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const beat = words(endingBeat);
+  if (beat.length < 8) return chapter.summary;
+  const planned = beat.join(" ");
+  const sentences = chapter.summary.split(/(?<=[.!?…。！？])\s+/u);
+  // A nearly verbatim outline sentence can put an event that never happened
+  // into the next chapter's memory. Preserve independent summary sentences.
+  const retained = sentences.filter(sentence => {
+    const tokens = words(sentence);
+    return tokens.length > beat.length + 3 || !(" " + tokens.join(" ") + " ").includes(" " + planned + " ");
+  });
+  if (retained.length === sentences.length) return chapter.summary;
+  const prose = " " + words(chapter.text).join(" ") + " ";
+  const clauses = endingBeat.split(/[,;:，；：]|\s+(?:nhưng|but)\s+/iu).map(words).filter(part => part.length >= 4);
+  const supported = clauses.length > 0 && clauses.every(part =>
+    part.some((_, i) => i + 4 <= part.length && prose.includes(" " + part.slice(i, i + 4).join(" ") + " ")),
+  );
+  if (supported) return chapter.summary;
+  return retained.join(" ").trim() || createChapterSummary(chapter.text);
 }
 
 export function createContinuityLite(storyBible: StoryBible, chapterPlan: ChapterPlanItem[]) {

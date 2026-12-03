@@ -58,7 +58,7 @@ const NICHE_SPINES: Record<string, NicheSpine> = {
     nadirFraming:
       "she is publicly recast as the outsider who does not belong to this wealth, with no ally rich enough to vouch for her",
     publicRevealFraming:
-      "she produces the ownership/contract truth in front of the elite audience whose opinion the family fears most",
+      "she refuses the financial condition that makes the relationship unequal; the lovers must act on that choice at a real cost",
     avoid: [
       "secret-inheritance rescue that hands her wealth instead of earning it",
       "the rich man solving everything with a checkbook",
@@ -124,7 +124,7 @@ const NICHE_SPINES: Record<string, NicheSpine> = {
     nadirFraming:
       "the family closes ranks and locks her out, weaponizing blood ties so outsiders won't intervene",
     publicRevealFraming:
-      "she brings the paperwork to a family-facing forum (probate, audit, gathering) where relatives cannot spin it",
+      "she exercises control over the disputed debt, deed or care obligation; the family experiences the practical consequence of her decision",
     avoid: [
       "a tidy family reconciliation that erases the accountability",
       "an outsider rescuing her from the family instead of her own records",
@@ -256,7 +256,7 @@ const NICHE_SPINES: Record<string, NicheSpine> = {
     nadirFraming:
       "adults side with the powerful student and the punishment lands on her publicly",
     publicRevealFraming:
-      "the record is heard at an assembly/committee where merit and safety are restored on the record",
+      "a student uses the record and a costly choice by a peer to change who is safe at school; involve adults only if their action is needed",
     avoid: [
       "a generic bully-apology ending with no structural change",
       "hidden identity used only as a status flex, not to protect someone",
@@ -324,7 +324,7 @@ export function resolveNicheSpine(linePreset: string): NicheSpine {
  * load-bearing beats in niche-native terms so concept / bible / chapter-plan
  * stop reusing the generic betrayal→shame→revenge skeleton across niches.
  */
-export function renderNicheSpineForPrompt(spine: NicheSpine): string {
+export function renderNicheSpineForPrompt(spine: NicheSpine, climaxChapter?: number): string {
   return [
     `Core dramatic engine: ${spine.coreEngine}.`,
     `Pressure engine (use instead of a generic betrayal engine): ${spine.pressureEngine}.`,
@@ -334,7 +334,29 @@ export function renderNicheSpineForPrompt(spine: NicheSpine): string {
     `- Chapter 3 foreshadow: ${spine.foreshadowFraming}.`,
     `- Chapter 7 reveal: ${spine.revealFraming}.`,
     `- Chapter 9 no-rescue nadir: ${spine.nadirFraming}.`,
-    `- Chapter 14 public reveal: ${spine.publicRevealFraming}.`,
+    `- ${climaxChapter ? `Chapter ${climaxChapter}` : "Climax"}: ${spine.publicRevealFraming}.`,
     `Avoid these niche clichés: ${spine.avoid.join("; ")}.`,
   ].join("\n");
+}
+
+export function activeStoryGenre(request: { linePreset?: string; customCreativeInputs?: { dramaBranch?: string } }) {
+  return request.customCreativeInputs?.dramaBranch?.trim() || request.linePreset;
+}
+
+// Custom branches keep their own promise even when the API used a configured
+// line preset for routing. Unknown and mixed genres can specify their own payoff.
+export function genreClimaxInstruction(genre?: string): string {
+  const label = (genre ?? "").toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d");
+  const payoffs: string[] = [];
+  if (/\b(bi an|trinh tham|hung thu|mystery|detective|whodunit)\b/.test(label))
+    payoffs.push("Let the protagonist test an inference against a clue already shown. The reader can retrace how it rules out a plausible alternative; an arrest or confession alone cannot solve the mystery.");
+  if (/\b(sinh ton|mac ket|survival|stranded)\b/.test(label))
+    payoffs.push("Put survival at stake in a concrete decision about terrain, shelter, resources or rescue; show its physical cost and outcome.");
+  if (/\b(hoc duong|vuon truong|thanh xuan|coming.of.age|school romance)\b/.test(label))
+    payoffs.push("Let a choice between peers change a friendship or first love. Give that choice a social cost the students themselves must bear.");
+  if (/\b(tam linh|truyen ma|kinh di|haunted|supernatural|horror)\b/.test(label))
+    payoffs.push("Make the protagonist act on an established supernatural rule and pay its cost. An apparition cannot simply name the culprit and settle the conflict.");
+  if (payoffs.length) return payoffs.join(" ");
+  if (genre && Object.hasOwn(NICHE_SPINES, genre)) return NICHE_SPINES[genre].publicRevealFraming;
+  return "Derive the decisive action from the specific genre promise and the protagonist's ability in this story. Use the setting and witnesses that action needs.";
 }

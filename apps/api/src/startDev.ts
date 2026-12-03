@@ -29,7 +29,6 @@ import type {
   RegenerateMode,
   StoryPayload,
 } from '../../../src/types/story.js';
-import { hasResumableStoryPayload } from '../../../src/modules/orchestrator/story-resume.js';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(dirname, '..', '..', '..');
@@ -105,7 +104,7 @@ const StoryConfigSchema = z.object({
 });
 
 const RewriteBodySchema = z.object({
-  chapterIndex: z.coerce.number().int().min(1).max(15),
+  chapterIndex: z.coerce.number().int().min(1).max(17),
   mode: z.string().trim().min(1).default('full_chapter'),
   instruction: z.string().trim().min(1),
 });
@@ -431,8 +430,8 @@ app.post('/stories', async (request, reply) => {
       request: storyRequest,
     });
     jobs.set(id, job);
-
-    return reply.code(201).send({ storyId: id, status: job.status });
+    startStoryJob(job);
+    return reply.code(201).send({ storyId: id, status: 'queued' });
   } catch (error) {
     return sendError(reply, error);
   }
@@ -475,7 +474,10 @@ app.post('/stories/:id/resume', async (request, reply) => {
     if (story.status === 'completed') {
       return reply.code(409).send({ error: { code: 'story_completed', message: 'Truyện này đã hoàn tất.' } });
     }
-    if (!story.storyPayload || !hasResumableStoryPayload(story.storyPayload)) {
+    const originalRequest = !story.storyPayload
+      ? NormalizedFullGenerateRequestSchema.safeParse(await getStoryStore().getGenerationRequest(user.id, id))
+      : undefined;
+    if (!story.storyPayload && !originalRequest?.success) {
       return reply.code(409).send({
         error: {
           code: 'story_not_resumable',
@@ -485,22 +487,26 @@ app.post('/stories/:id/resume', async (request, reply) => {
     }
 
     const llmSettings = await requireLlmSettings(user.id);
+    const active = jobs.get(id);
+    if (active && (active.status === 'running' || active.status === 'queued')) {
+      return reply.send({ storyId: id, status: active.status });
+    }
     const job: StoryJob = {
       id,
       userId: user.id,
       tier: normalizeTier(user.tier),
       createdAt: new Date().toISOString(),
       resumePayload: story.storyPayload,
+      request: originalRequest?.success ? originalRequest.data : undefined,
       llmSettings,
       events: [],
       clients: new Set(),
       status: 'queued',
     };
-    emitStoryPayload(job, story.storyPayload, { outline: false, chapters: new Set() });
+    if (story.storyPayload) emitStoryPayload(job, story.storyPayload, { outline: false, chapters: new Map() });
     jobs.set(id, job);
-    await getStoryStore().updateStatus(user.id, id, 'queued');
-
-    return reply.send({ storyId: id, status: job.status });
+    startStoryJob(job);
+    return reply.send({ storyId: id, status: 'queued' });
   } catch (error) {
     return sendError(reply, error);
   }
@@ -542,13 +548,6 @@ app.get('/stories/:id/stream', async (request, reply) => {
     job.clients.delete(write);
   });
 
-  if (!job.promise) {
-    job.promise = runStoryJob(job);
-    job.promise.catch((err) => {
-      app.log.error({ err, storyId: job.id }, 'Story generation failed');
-    });
-  }
-
   return reply;
 });
 
@@ -562,10 +561,11 @@ app.post('/stories/:id/rewrite', async (request, reply) => {
     if (job && job.userId !== user.id) {
       return reply.code(404).send({ error: { code: 'not_found', message: 'Không tìm thấy truyện.' } });
     }
-    const storedStory = job?.storyPayload ? null : await getStoryStore().getStory(user, id);
-    const storyPayload = job?.storyPayload ?? storedStory?.storyPayload;
+    const store = getStoryStore();
+    const storedStory = await store.getStory(user, id);
+    const storyPayload = storedStory?.storyPayload;
 
-    if (!storyPayload) {
+    if (!storyPayload || storedStory.status !== 'completed') {
       return reply.code(409).send({
         error: { code: 'story_not_ready', message: 'Cần tạo xong bản thảo trước khi viết lại chương.' },
       });
@@ -589,13 +589,16 @@ app.post('/stories/:id/rewrite', async (request, reply) => {
       },
     });
 
-    if (job) job.storyPayload = result.storyPayload;
-    await getStoryStore().saveStoryPayload(user.id, id, result.storyPayload, 'completed');
+    const merged = await store.saveRewrittenChapter(user, storedStory, result.chapter);
+    if (!merged) {
+      return reply.code(409).send({ error: { code: 'rewrite_conflict', message: 'Bản thảo đã thay đổi trong khi viết lại. Mở lại truyện để đọc bản mới nhất.' } });
+    }
+    if (job) job.storyPayload = merged;
 
     return reply.send({
       chapter: toClientChapter(result.chapter),
-      storyPayload: result.storyPayload,
-      relationshipGraph: result.storyPayload.relationshipGraph,
+      storyPayload: merged,
+      relationshipGraph: merged.relationshipGraph,
     });
   } catch (error) {
     return sendError(reply, error);
@@ -655,17 +658,22 @@ app.patch('/admin/users/:id/tier', async (request, reply) => {
   }
 });
 
+function startStoryJob(job: StoryJob) {
+  job.promise = runStoryJob(job);
+  job.promise.catch((err) => app.log.error({ err, storyId: job.id }, 'Story generation failed'));
+}
+
 async function runStoryJob(job: StoryJob) {
   job.status = 'running';
-  await getStoryStore().updateStatus(job.userId, job.id, 'running');
   const sent = {
     outline: job.events.some((event) => event.stage === 'overview'),
-    chapters: new Set<number>(job.events
+    chapters: new Map<number, ClientChapter>(job.events
       .filter((event) => event.stage === 'chapter' && event.chapter && typeof event.chapter === 'object')
-      .map((event) => (event.chapter as ClientChapter).index)),
+      .map((event) => [(event.chapter as ClientChapter).index, event.chapter as ClientChapter])),
   };
 
   try {
+    await getStoryStore().updateStatus(job.userId, job.id, 'running');
     const storyPayload = await runJobGeneration(job, {
       onProgress: (event) => {
         broadcast(job, {
@@ -687,29 +695,24 @@ async function runStoryJob(job: StoryJob) {
             });
         }
 
-        if (event.chapter && !sent.chapters.has(event.chapter.chapterNumber)) {
-          sent.chapters.add(event.chapter.chapterNumber);
-          broadcast(job, {
-            stage: 'chapter',
-            chapter: toClientChapter(event.chapter),
-          });
-        }
+        if (event.chapter) emitChapter(job, event.chapter, sent.chapters);
       },
     });
 
     job.storyPayload = storyPayload;
-    emitStoryPayload(job, storyPayload, sent);
-    job.status = 'completed';
     await job.saveChain;
     await getStoryStore().saveStoryPayload(job.userId, job.id, storyPayload, 'completed');
+    emitStoryPayload(job, storyPayload, sent);
+    job.status = 'completed';
     broadcast(job, { stage: 'done', title: storyPayload.title });
     return storyPayload;
   } catch (error) {
-    job.status = 'failed';
     job.error = error instanceof Error ? error.message : 'Story generation failed.';
+    await job.saveChain;
     await getStoryStore().updateStatus(job.userId, job.id, 'failed', job.error).catch((storeError) => {
       app.log.error({ error: storeError, storyId: job.id }, 'failed to save failed story status');
     });
+    job.status = 'failed';
     broadcast(job, { stage: 'error', error: job.error });
     throw error;
   }
@@ -731,7 +734,7 @@ function runJobGeneration(job: StoryJob, progressOptions: Parameters<InstanceTyp
 function emitStoryPayload(
   job: StoryJob,
   storyPayload: StoryPayload,
-  sent: { outline: boolean; chapters: Set<number> },
+  sent: { outline: boolean; chapters: Map<number, ClientChapter> },
 ) {
   if (!sent.outline) {
     sent.outline = true;
@@ -745,14 +748,15 @@ function emitStoryPayload(
     broadcast(job, { stage: 'relationshipGraph', relationshipGraph: storyPayload.relationshipGraph });
   }
 
-  for (const chapter of storyPayload.chapters) {
-    if (sent.chapters.has(chapter.chapterNumber)) {
-      continue;
-    }
+  for (const chapter of storyPayload.chapters) emitChapter(job, chapter, sent.chapters);
+}
 
-    sent.chapters.add(chapter.chapterNumber);
-    broadcast(job, { stage: 'chapter', chapter: toClientChapter(chapter) });
-  }
+function emitChapter(job: StoryJob, chapter: Chapter, sent: Map<number, ClientChapter>) {
+  const current = toClientChapter(chapter);
+  const previous = sent.get(current.index);
+  if (previous?.content === current.content && previous.title === current.title) return;
+  sent.set(current.index, current);
+  broadcast(job, { stage: 'chapter', chapter: current });
 }
 
 function broadcast(job: StoryJob, payload: StreamPayload) {
@@ -763,7 +767,7 @@ function broadcast(job: StoryJob, payload: StreamPayload) {
 }
 
 function normalizeOutlineRequest(config: z.infer<typeof StoryConfigSchema>): NormalizedOutlineRequest {
-  const dramaBranch = config.customNiche.trim();
+  const dramaBranch = config.niche === 'custom' ? config.customNiche.trim() : '';
   const linePreset = config.niche === 'custom' ? env.defaultLinePreset : config.niche;
 
   return NormalizedOutlineRequestSchema.parse({

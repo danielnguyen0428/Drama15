@@ -1,3 +1,4 @@
+import { buildManuscriptDigest } from "./manuscript-digest";
 import type { Chapter, Concept, OutputLanguage } from "../../types/story";
 import type { ReaderPanelReportSchema } from "../../schemas/story";
 import type { z } from "zod";
@@ -115,31 +116,6 @@ export function buildReaderPanelPrompt(input: Omit<ReaderPanelInput, "routerClie
     "Bản thảo:",
     manuscript,
   ].join("\n");
-}
-
-/** Build a length-capped digest of the manuscript so very long stories stay
- * within a safe token budget. Earlier chapters are kept whole; once the budget
- * is hit, remaining chapters are truncated with a marker. */
-function buildManuscriptDigest(chapters: Chapter[], maxChars: number): string {
-  const ordered = [...chapters].sort((a, b) => a.chapterNumber - b.chapterNumber);
-  const parts: string[] = [];
-  let used = 0;
-
-  for (const chapter of ordered) {
-    const header = `\n=== Chương ${chapter.chapterNumber}: ${chapter.title} ===\n`;
-    const remaining = maxChars - used - header.length;
-    if (remaining <= 0) {
-      parts.push(`\n=== Chương ${chapter.chapterNumber}: ${chapter.title} === [đã lược do giới hạn độ dài]\n`);
-      continue;
-    }
-    const body = chapter.text.length > remaining
-      ? `${chapter.text.slice(0, remaining)}…[lược]`
-      : chapter.text;
-    parts.push(header + body);
-    used += header.length + body.length;
-  }
-
-  return parts.join("\n");
 }
 
 function normalizeReaderPanelReport(data: unknown, modelUsed: string): ReaderPanelReport | null {

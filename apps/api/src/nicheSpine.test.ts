@@ -51,7 +51,7 @@ test('rendered spine block reframes the fixed beats in niche terms', () => {
   assert.match(rendered, /Chapter 3 foreshadow:/);
   assert.match(rendered, /Chapter 7 reveal:/);
   assert.match(rendered, /Chapter 9 no-rescue nadir:/);
-  assert.match(rendered, /Chapter 14 public reveal:/);
+  assert.match(rendered, /Climax:/);
   // It explicitly instructs the model to replace the generic engines.
   assert.match(rendered, /instead of a generic/);
 });
